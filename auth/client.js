@@ -33,20 +33,24 @@ export function initForms() {
   }));
 }
 export function message(el, value, success = false) { el.textContent = value; el.hidden = !value; el.classList.toggle('success', success); }
+let pendingRequests = 0;
 export async function api(path, body, csrf, { signal } = {}) {
-  let response, data;
+  pendingRequests++; document.body.dataset.networkBusy = 'true';
   try {
-    response = await fetch(path, { method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store', signal, headers: body === undefined ? {} : { 'Content-Type': 'application/json', ...(csrf ? { 'X-CSRF-Token': csrf } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
-    data = await response.json();
-  } catch (error) { if (error.name === 'AbortError') throw error; throw Object.assign(new Error(text('network')), { code: 'NETWORK_ERROR' }); }
-  if (!response.ok) { const error = new Error(authError(data.error, language, data.message || text('network'))); error.code = data.error; throw error; }
-  return data;
+    let response, data;
+    try {
+      response = await fetch(path, { method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store', signal, headers: body === undefined ? {} : { 'Content-Type': 'application/json', ...(csrf ? { 'X-CSRF-Token': csrf } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+      data = await response.json();
+    } catch (error) { if (error.name === 'AbortError') throw error; throw Object.assign(new Error(text('network')), { code: 'NETWORK_ERROR' }); }
+    if (!response.ok) { const error = new Error(authError(data.error, language, data.message || text('network'))); error.code = data.error; throw error; }
+    return data;
+  } finally { pendingRequests--; document.body.dataset.networkBusy = String(pendingRequests > 0); }
 }
 export function clearData() { try { ['qms_dash_cache', 'qms_factories_cache', 'qms_factory'].forEach(key => localStorage.removeItem(key)); } catch {} }
 export function signedOut() { clearData(); try { localStorage.setItem('iqc_logout_event', String(Date.now())); } catch {} location.replace('/login'); }
 export function safeNext(value) { return /^(?:\/|\/index\.html|\/accounts|\/reminders|\/cpk|\/settings(?:\/(?:employees|qc|warehouse|notifications|history|connection))?)(?:#[a-z]+)?$/.test(value || '') ? value : '/'; }
 export async function submitForm(form, action) {
   const button = form.querySelector('[type="submit"]'), status = form.querySelector('[role="alert"]');
-  message(status, ''); button.disabled = true; const label = button.textContent; button.textContent = text('busy');
-  try { await action(); } catch (error) { message(status, error.message || text('network')); } finally { button.disabled = false; button.textContent = label; }
+  message(status, ''); button.disabled = true; button.setAttribute('aria-busy','true'); const label = button.textContent; button.textContent = text('busy');
+  try { await action(); } catch (error) { message(status, error.message || text('network')); } finally { button.disabled = false; button.removeAttribute('aria-busy'); button.textContent = label; }
 }

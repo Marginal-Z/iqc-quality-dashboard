@@ -33,6 +33,7 @@ test('unauthenticated HTML, scripts, runtime config and QMS cannot bypass login'
   assert.equal(f.qmsCalls.length, 0);
   assert.equal((await f.request('/login')).status, 200);
   assert.equal((await f.request('/auth/client.js')).status, 200);
+  assert.equal((await f.request('/assets/interface-motion.css')).status, 200);
 });
 test('setup is origin checked, token checked, one-use and records only password hashes', async t => {
   const f = await start(t, false);

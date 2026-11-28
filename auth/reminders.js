@@ -88,8 +88,8 @@ $('connectionForm').addEventListener('submit', event => {
 });
 async function action(button, callback) {
   const sequence = routeSequence;
-  button.disabled = true; message($('pageStatus'), '');
-  try { await callback(); } catch (error) { if (sequence === routeSequence) message($('pageStatus'), error.message); } finally { button.disabled = false; }
+  button.disabled = true; button.setAttribute('aria-busy','true'); message($('pageStatus'), '');
+  try { await callback(); } catch (error) { if (sequence === routeSequence) message($('pageStatus'), error.message); } finally { button.disabled = false; button.removeAttribute('aria-busy'); }
 }
 $('checkConnection').addEventListener('click', event => action(event.currentTarget, async () => { await request('/connection', {}); settings = (await request('/configuration')).settings; renderMetadata(); message($('pageStatus'), text('connectionOk'), true); }));
 function renderHistory() {

@@ -70,9 +70,11 @@ export function initEmployeeSettings({ view, request, factoryName, changed }) {
   function renderPicker() {
     if (!$('employeeDialog').open) return;
     const root = $('employeeResults'); root.replaceChildren();
+    root.setAttribute('aria-busy',String(loading));
     if (editing) root.append(summary(selected.name));
     else if (loading || loadError) {
-      const note = document.createElement('p'); note.className = 'empty'; note.textContent = loading ? text('busy') : loadError; root.append(note);
+      const note = document.createElement('p'); note.className = 'empty' + (loading ? ' loading-label' : ''); note.textContent = loading ? text('busy') : loadError; root.append(note);
+      if (loading) for (let i=0;i<2;i++) { const row=document.createElement('div');row.className='employee-skeleton';row.setAttribute('aria-hidden','true');row.append(document.createElement('i'),document.createElement('span'));root.append(row); }
       if (!loading) { const retry = document.createElement('button'); retry.type = 'button'; retry.textContent = text('reloadEmployees'); retry.addEventListener('click', () => search()); root.append(retry); }
     } else {
       for (const person of people) {

@@ -8,7 +8,7 @@ function app(savedLocale) {
   const store = new Map(savedLocale ? [['iqc_locale', savedLocale]] : []);
   const ctx = vm.createContext({ URL, URLSearchParams, AbortController, setTimeout, clearTimeout, Intl,
     console: { error() {} }, window: { location: { hash: '' } },
-    document: { querySelector(s) { if (!elements.has(s)) elements.set(s, { dataset: {}, style: {}, classList: { toggle() {}, remove() {} } }); return elements.get(s); }, querySelectorAll() { return []; } },
+    document: { body: {dataset:{}}, querySelector(s) { if (!elements.has(s)) elements.set(s, { dataset: {}, style: {}, setAttribute(key,value){this[key]=value;}, classList: { toggle() {}, remove() {} } }); return elements.get(s); }, querySelectorAll() { return []; } },
     localStorage: { getItem(k) { return store.get(k) || null; }, setItem(k, v) { store.set(k, v); } }
   });
   vm.runInContext(fs.readFileSync('assets/ui-i18n.js', 'utf8'), ctx);
@@ -93,6 +93,7 @@ test('partial dashboard failure preserves previous data and cache', async () => 
   assert.equal(await a.run('loadDashboardData(true)'), false);
   assert.equal(a.run('DASH.records[0].orderNumber'), 'previous');
   assert.equal(a.store.has('qms_dash_cache'), false);
+  assert.equal(a.ctx.document.body.dataset.syncState,'error','failed sync must stop the loading indicator');
 });
 test('cache rejects wrong factories, expired snapshots, and legacy payloads', () => {
   const a = app();
