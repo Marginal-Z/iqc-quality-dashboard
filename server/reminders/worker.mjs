@@ -29,6 +29,9 @@ export function createReminderWorker({ clock = () => Date.now(), fetchImpl = fet
         const path = new URL(request.url).pathname, time = Math.floor(clock() / 1000);
         let data;
         if (path === '/settings' && request.method === 'GET') data = { settings: publicSettings(await readSettings(env)), factories: await listReminderFactories(env) };
+        else if(path==='/configuration'&&request.method==='GET')data={settings:publicSettings(await readSettings(env))};
+        else if(path==='/factories'&&request.method==='GET')data={factories:await listReminderFactories(env)};
+        else if(path==='/warehouse/settings'&&request.method==='GET')data={settings:publicWarehouseSettings(await readWarehouseSettings(env))};
         else if (path === '/employees' && request.method === 'GET') data = await employeeDirectory(env, { query:new URL(request.url).searchParams.get('q')||'' });
         else if (path === '/employees' && request.method === 'POST') data = { settings: await editEmployee(env, await readBody(request), request.headers.get('X-IQC-Actor'), time, { fetchImpl, clock }) };
         else if(path==='/employees/warehouse'&&request.method==='POST')data={settings:await editWarehouseEmployee(env,await readBody(request),time,{fetchImpl,clock})};

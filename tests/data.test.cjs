@@ -119,9 +119,35 @@ test('board orchestration starts only one pending trend request', () => {
   const a = app(); let requests = 0;
   for (const name of ['renderSbKpis', 'renderSbMatrixChart', 'renderSbTop10Chart', 'renderSbPareto', 'renderSbRiskList', 'renderSbAlerts', 'renderSbFilters', 'renderSbFilterTags']) a.ctx[name] = () => {};
   a.ctx.qmsCount = () => { requests++; return new Promise(() => {}); };
-  a.run('originalRenderSbBoard(); originalRenderSbBoard();');
+  a.run('originalRenderSbBoard();');assert.equal(requests,0,'hidden supplier history must not compete with overview tasks');
+  a.run("currentPage='suppliers'; originalRenderSbBoard(); originalRenderSbBoard();");
   assert.equal(requests, 12);
   assert.equal(a.run('sbTrendLoading'), true);
+});
+
+test('initial task rows appear while complete monthly statistics are still pending',async()=>{
+  const a=app(),pending=[];let painted=0,settled=false;mockLiveRendering(a);a.ctx.renderPendingKpis=()=>painted++;
+  a.ctx.qmsSelectAll=async query=>query.inspectionStatus?query.inspectionStatus==='0'?[{orderNumber:'READY',inspectionStatus:'0'}]:[]:new Promise(resolve=>pending.push(resolve));
+  const loading=a.run('loadDashboardData()').then(value=>{settled=true;return value;});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(settled,false);assert.equal(a.run('DASH.liveTasks[0].orderNumber'),'READY');assert.equal(painted,1);assert.equal(a.elements.has('#kpiPassrate'),false);
+  pending.forEach(resolve=>resolve([]));assert.equal(await loading,true);
+});
+
+test('unchanged live and full snapshots do not repaint, but displayed field changes do',async()=>{
+  const a=app();mockLiveRendering(a);let table=0,full=0;let rows=[{orderNumber:'SAME',inspectionStatus:'0',materialName:'Original'}];
+  a.ctx.renderTableRows=()=>table++;a.ctx.renderAll=()=>full++;
+  a.ctx.qmsSelectAll=async query=>query.inspectionStatus==='0'?rows:[];
+  await a.run('loadDashboardData()');await a.run('loadDashboardData(true)');assert.equal(full,1);
+  await a.run('refreshLiveTaskData()');assert.equal(table,0);
+  rows=[{...rows[0],materialName:'Changed'}];await a.run('refreshLiveTaskData()');assert.equal(table,1);
+  await a.run('loadDashboardData(true)');assert.equal(full,2);
+});
+
+test('switching factory aborts an obsolete request without retrying it',async()=>{
+  const a=app();let calls=0;a.ctx.fetch=(_url,init)=>{calls++;return new Promise((resolve,reject)=>init.signal.addEventListener('abort',()=>reject(Object.assign(new Error('aborted'),{name:'AbortError'}))));};
+  const request=a.run("qmsRequest('https://qms.sharetronic.com/qmsData/test')");a.run('factoryRequests.abort();factoryRequests=new AbortController()');
+  await assert.rejects(request,{name:'AbortError'});assert.equal(calls,1);
 });
 test('switching factory while old trend is pending still loads new factory', async () => {
   const a = app(); let finishOld;

@@ -127,3 +127,10 @@ test('adding an existing QC employee cannot overwrite QMS aliases or notificatio
   await assert.rejects(f.edit({operation:'save',create:true,openId:'ou_employee_a',inspectorNames:['Employee A'],features:['new_tasks','urgent'],enabled:true}),{code:'DUPLICATE_RECIPIENT'});
   const after=await f.store.readSettings(f.env);assert.equal(after.revision,before.revision);assert.deepEqual(after.recipients,before.recipients);assert.deepEqual(after.policies,before.policies);
 });
+
+test('settings and warehouse configuration load without waiting for QMS or delivery history',async t=>{
+  const f=await fixture(t);let qms=0;f.env.QMS_PROXY={async fetch(){qms++;throw Error('slow or unavailable QMS');}};
+  const config=await f.request('/configuration'),warehouse=await f.request('/warehouse/settings');
+  assert.equal(config.status,200);assert.equal(warehouse.status,200);assert.equal(qms,0);
+  const json=await config.json();assert.equal(json.settings.verified,true);assert.equal(json.settings.appSecret,undefined);assert.equal((await warehouse.json()).deliveries,undefined);
+});

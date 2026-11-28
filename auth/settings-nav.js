@@ -14,8 +14,13 @@ export function initSettingsNavigation(role) {
   for (const [href, label, admin] of links) {
     if (admin && role !== 'admin') continue;
     const link = document.createElement('a'); link.href = href; link.dataset.authText = label;
-    if (location.pathname === href || ['/reminders', '/settings/employees'].includes(location.pathname) && href === '/settings/qc') link.setAttribute('aria-current', 'page');
     root.append(link);
   }
-  root.setAttribute('aria-label', text('settingsTitle')); translate();
+  root.setAttribute('aria-label', text('settingsTitle')); updateSettingsNavigation(); translate();
+}
+export function updateSettingsNavigation() {
+  for(const link of document.querySelectorAll('#settingsNavigation a')) {
+    const active = location.pathname === new URL(link.href).pathname || ['/reminders','/settings/employees'].includes(location.pathname) && new URL(link.href).pathname === '/settings/qc';
+    if(active)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');
+  }
 }

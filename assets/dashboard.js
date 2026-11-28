@@ -84,6 +84,14 @@
     /* ===================== QMS 数据层 ===================== */
     let qmsLoading = false;
     let loadSeq = 0;
+    let factoryRequests = new AbortController();
+    let statisticsSnapshot = null, liveSnapshot = null;
+    const cancelledQuery = () => Object.assign(new Error('Query superseded'), {name:'AbortError'});
+    function sameRecords(left, right) {
+      if (!left || !right || left.length !== right.length) return false;
+      const keys = Object.keys(slimRecord({}));
+      return left.every((row,index) => keys.every(key => row[key] === right[index][key]));
+    }
     let FACTORIES = [];
     let currentFactory = { code: 'STTH', name: '泰国协创' };
     const DASH = {
@@ -102,7 +110,7 @@
     function monthPrefix(offset = 0) { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + offset); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`; }
 
     function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
-    async function qmsRequest(url, retry = true) {
+    async function qmsRequest(url, retry = true, signal = factoryRequests.signal) {
       // 走 Cloudflare Worker 代理：前端只传路径 + 查询参数，凭证保存在服务端 Secrets
       let u;
       try { u = new URL(url); } catch (e) { throw new Error('QMS 请求地址无效'); }
@@ -112,7 +120,9 @@
       let lastErr = null;
       const MAX = retry ? 3 : 1;
       for (let attempt = 0; attempt < MAX; attempt++) {
+        if (signal.aborted) throw cancelledQuery();
         const controller = new AbortController();
+        const cancel = () => controller.abort(); signal.addEventListener('abort',cancel,{once:true});
         const timeout = setTimeout(() => controller.abort(), 30000);
         try {
           const res = await fetch(QMS_CONFIG.proxyUrl + '/api/qms', {
@@ -133,16 +143,18 @@
           }
           if (!res.ok) throw new Error('QMS HTTP 请求失败 ' + res.status);
           const data = await res.json();
+          if (signal.aborted) throw cancelledQuery();
           if (!data || typeof data !== 'object') throw new Error('QMS 响应格式无效');
           if (data.error) throw new Error('QMS 代理请求失败');
           if (data.status != null && String(data.status) !== '200') throw new Error('QMS 请求失败 ' + data.status);
           return data;
         } catch (e) {
+          if (signal.aborted) throw cancelledQuery();
           // 业务错误（QMS 返回非 200）不重试，直接抛
           if (e && e.message && String(e.message).indexOf('QMS') === 0) throw e;
           lastErr = e;
           if (attempt < MAX - 1) await sleep(300 * (attempt + 1));
-        } finally { clearTimeout(timeout); }
+        } finally { clearTimeout(timeout); signal.removeEventListener('abort',cancel); }
       }
       throw lastErr || new Error('QMS 请求失败');
     }
@@ -196,6 +208,7 @@
     }
     function closeSettingsModal() { $('#settingsModalBackdrop').classList.remove('open'); }
     function clearDash() {
+      statisticsSnapshot = null; liveSnapshot = null;
       DASH.records = []; DASH.liveTasks = []; DASH.today = []; DASH.week = []; DASH.month = []; DASH.prevMonth = [];
       DASH.byDate = {}; DASH.suppliers = []; DASH.inspectors = []; DASH.alerts = [];
       DASH.flow = { today: { pending: 0, processing: 0, done: 0, overdue: 0 }, week: { pending: 0, processing: 0, done: 0, overdue: 0 }, month: { pending: 0, processing: 0, done: 0, overdue: 0 } };
@@ -206,6 +219,7 @@
       const f = FACTORIES.find((x) => x.code === code);
       if (!f) return;
       if (f.code === currentFactory.code) { closeSettingsModal(); return; }
+      factoryRequests.abort(); factoryRequests = new AbortController();
       currentFactory = { code: f.code, name: f.name };
       try { localStorage.setItem('qms_factory', JSON.stringify(currentFactory)); } catch (e) {}
       applyFactory();
@@ -234,11 +248,13 @@
       return QMS_CONFIG.supplierQualityUrl + '/iqc/documents/selectPage?' + sp.toString();
     }
     async function qmsSelectAll(searchParams, pageSize = 2000) {
+      const signal = factoryRequests.signal;
       const all = [];
       let pageNum = 1;
       let previousPage = null;
       while (true) {
-        const res = await qmsRequest(qmsSelectPageUrl(searchParams, pageSize, pageNum));
+        const res = await qmsRequest(qmsSelectPageUrl(searchParams, pageSize, pageNum), true, signal);
+        if (signal.aborted) throw cancelledQuery();
         const d = res.data || {};
         const rows = d.resultData;
         const total = Number(d.total);
@@ -494,6 +510,13 @@
       DASH.records = Array.from(map.values()).sort((a, b) => (b.createDate || '').localeCompare(a.createDate || ''));
     }
 
+    function renderPendingKpis() {
+      $('#kpiPending').innerHTML = `${DASH.pendingTotal}<small data-i18n="unit_lot">${t('unit_lot')}</small>`;
+      const urgent = DASH.liveTasks.filter(row => row.expeditedFlagName === '是' && row.inspectionStatus === '0').length;
+      $('#kpiPendingFoot').innerHTML = `${urgent} <span data-i18n="unit_urgent">${t('unit_urgent')}</span>`;
+      $('#kpiOverdue').innerHTML = `${DASH.overdueTotal}<small data-i18n="unit_lot">${t('unit_lot')}</small>`;
+      $('#kpiOverdueFoot').textContent = '—';
+    }
     function renderKpis() {
       const today = DASH.today;
       const urgentToday = today.filter((r) => r.expeditedFlagName === '是').length;
@@ -1050,7 +1073,9 @@
       return list;
     }
 
+    function supplierViewVisible() { return supplierWallboardMode || currentPage === 'suppliers' && !wallboardMode; }
     function renderSbBoard() {
+      if (!supplierViewVisible()) return;
       // 趋势懒加载兜底：若为空且未在加载，后台拉取
       if (!sbTrend12.length && !sbTrendLoading) fetchSbTrend();
       renderSbKpis();
@@ -1379,7 +1404,7 @@
       updateDatePill();
       $('#lastRefresh').textContent = currentTimeString();
       renderSbBoard();
-      renderSupplierRankings();
+      if (wallboardMode) renderSupplierRankings();
     }
     function uniqueRecords(records) {
       const map = new Map();
@@ -1461,6 +1486,37 @@
       nextAutoRefreshAt = now + DASHBOARD_REFRESH_MS.retry;
       return statisticsDue ? loadDashboardData(true) : refreshLiveTaskData();
     }
+    function applyLiveSnapshot(active, overdue) {
+      const day = todayStr();
+      if (liveSnapshot?.factory === QMS_CONFIG.factoryCode && liveSnapshot.day === day && sameRecords(liveSnapshot.active,active) && sameRecords(liveSnapshot.overdue,overdue)) return false;
+      liveSnapshot = {factory:QMS_CONFIG.factoryCode,day,active,overdue};
+      DASH.liveTasks = uniqueRecords([...active, ...overdue]);
+      DASH.pendingTotal = active.length;
+      DASH.overdueTotal = overdue.length;
+      DASH.inspectors = computeInspectors(active);
+      const currentById = new Map(DASH.liveTasks.filter((r) => r.orderNumber).map((r) => [r.orderNumber, r]));
+      const knownIds = new Set();
+      const records = DASH.records.map((record) => {
+        if (!record.orderNumber) return record;
+        knownIds.add(record.orderNumber);
+        const current = currentById.get(record.orderNumber);
+        if (current) return current;
+        if (String(record.inspectionStatus) === '0' || String(record.inspectionStatus) === '2') {
+          return { ...record, inspectionStatus: '1', inspectionStatusName: '已完成' };
+        }
+        return record;
+      });
+      DASH.liveTasks.forEach((record) => {
+        if (record.orderNumber && !knownIds.has(record.orderNumber)) records.push(record);
+      });
+      DASH.records = uniqueRecords(records).sort((a, b) => (b.createDate || '').localeCompare(a.createDate || ''));
+      DASH.alerts = computeAlerts();
+      if (statisticsSnapshot) renderKpis(); else renderPendingKpis();
+      renderInspectors();
+      renderAlerts();
+      renderTableRows();
+      return true;
+    }
     async function refreshLiveTaskData() {
       if (liveTaskLoading || qmsLoading || document.visibilityState === 'hidden') return false;
       const factoryCode = QMS_CONFIG.factoryCode;
@@ -1472,31 +1528,7 @@
           qmsSelectAll({ factoryCode, inspectionStatus: '2' })
         ]);
         if (startedAtLoadSeq !== loadSeq || factoryCode !== QMS_CONFIG.factoryCode) return false;
-        DASH.liveTasks = uniqueRecords([...active, ...overdue]);
-        DASH.pendingTotal = active.length;
-        DASH.overdueTotal = overdue.length;
-        DASH.inspectors = computeInspectors(active);
-        const currentById = new Map(DASH.liveTasks.filter((r) => r.orderNumber).map((r) => [r.orderNumber, r]));
-        const knownIds = new Set();
-        const records = DASH.records.map((record) => {
-          if (!record.orderNumber) return record;
-          knownIds.add(record.orderNumber);
-          const current = currentById.get(record.orderNumber);
-          if (current) return current;
-          if (String(record.inspectionStatus) === '0' || String(record.inspectionStatus) === '2') {
-            return { ...record, inspectionStatus: '1', inspectionStatusName: '已完成' };
-          }
-          return record;
-        });
-        DASH.liveTasks.forEach((record) => {
-          if (record.orderNumber && !knownIds.has(record.orderNumber)) records.push(record);
-        });
-        DASH.records = uniqueRecords(records).sort((a, b) => (b.createDate || '').localeCompare(a.createDate || ''));
-        DASH.alerts = computeAlerts();
-        renderKpis();
-        renderInspectors();
-        renderAlerts();
-        renderTableRows();
+        applyLiveSnapshot(active,overdue);
         $('#lastRefresh').textContent = currentTimeString();
         lastLiveTaskRefreshAt = Date.now();
         return true;
@@ -1511,8 +1543,8 @@
       const mySeq = ++loadSeq;
       qmsLoading = true;
       // 先用本地缓存立即渲染，打开即见上次数据
-      const fromCache = loadCachedDash();
-      if (!fromCache) setSyncState(true);
+      const fromCache = !statisticsSnapshot && loadCachedDash();
+      if (!fromCache && (!silent || !statisticsSnapshot)) setSyncState(true);
       try {
         if (mySeq !== loadSeq) return;
         const today = todayStr();
@@ -1520,16 +1552,31 @@
         const prevRange = monthRange(-1);
         // 待办 = 进行中(0) + 超时未完成(2)；本月 = 合格率/结果/供应商统计；上月 = 环比
         // 四个数据集必须完整，避免把接口失败当作零数据并覆盖有效缓存。
-        const settled = await Promise.allSettled([
-          qmsSelectAll({ factoryCode: QMS_CONFIG.factoryCode, inspectionStatus: '0' }),
-          qmsSelectAll({ factoryCode: QMS_CONFIG.factoryCode, inspectionStatus: '2' }),
-          qmsSelectAll({ factoryCode: QMS_CONFIG.factoryCode, createDateStart: monthStart, createDateEnd: today }, 5000),
-          qmsSelectAll({ factoryCode: QMS_CONFIG.factoryCode, createDateStart: prevRange.start, createDateEnd: prevRange.end }, 5000)
-        ]);
+        const factoryCode = QMS_CONFIG.factoryCode;
+        let statisticsReady = false;
+        const live = Promise.all([
+          qmsSelectAll({ factoryCode, inspectionStatus: '0' }),
+          qmsSelectAll({ factoryCode, inspectionStatus: '2' })
+        ]).then(async value => {
+          // Let an already-complete statistics batch settle before painting twice.
+          await Promise.resolve();
+          if (mySeq === loadSeq && !statisticsReady && !statisticsSnapshot && !wallboardMode && !supplierWallboardMode) {
+            applyLiveSnapshot(...value); lastLiveTaskRefreshAt = Date.now();
+          }
+          return value;
+        });
+        const statistics = Promise.all([
+          qmsSelectAll({ factoryCode, createDateStart: monthStart, createDateEnd: today }, 5000),
+          qmsSelectAll({ factoryCode, createDateStart: prevRange.start, createDateEnd: prevRange.end }, 5000)
+        ]).then(value => { statisticsReady = true; return value; });
+        const settled = await Promise.allSettled([live, statistics]);
         if (mySeq !== loadSeq) return;
-        const failed = settled.find((r) => r.status === 'rejected');
+        const failed = settled.find(result => result.status === 'rejected');
         if (failed) throw failed.reason;
-        const [active, overdue, month, prevMonth] = settled.map((r) => r.value);
+        const [active,overdue] = settled[0].value, [month,prevMonth] = settled[1].value;
+        const unchanged = statisticsSnapshot?.factory === factoryCode && statisticsSnapshot.day === today &&
+          [active,overdue,month,prevMonth].every((rows,index) => sameRecords(statisticsSnapshot.rows[index],rows));
+        if (unchanged) { setSyncState(false); lastLiveTaskRefreshAt=Date.now(); $('#lastRefresh').textContent=currentTimeString(); return true; }
         const map = new Map();
         [...month, ...overdue, ...active].forEach((r) => { if (r.orderNumber) map.set(r.orderNumber, r); });
         const records = Array.from(map.values()).sort((a, b) => (b.createDate || '').localeCompare(a.createDate || ''));
@@ -1545,10 +1592,12 @@
         if (sbPeriod === 'month' && supplierMonthOffset === 0) sbSuppliersData = computeSbSuppliers(DASH.month);
         syncRecentSbTrend();
         renderAll();
+        statisticsSnapshot = {factory:factoryCode,day:today,rows:[active,overdue,month,prevMonth]};
+        liveSnapshot = {factory:factoryCode,day:today,active,overdue};
         saveDashCache(active, prevMonth);
         setSyncState(false);
         lastLiveTaskRefreshAt = Date.now();
-        if (!sbTrendLoading) fetchSbTrend();
+        if (supplierViewVisible() && !sbTrendLoading) fetchSbTrend();
         return true;
       } catch (err) {
         if (mySeq !== loadSeq) return;
@@ -1587,6 +1636,7 @@
       if (page === 'tasks') history.replaceState(null, '', '#overview');
       updatePageUi();
       if (updateHash && window.location.hash !== `#${currentPage}`) history.pushState(null, '', `#${currentPage}`);
+      if (currentPage === 'suppliers') renderSbBoard();
       // 切换到供应商页时，ECharts 图表从 display:none 变为可见，需重新 resize
       scheduleChartResize();
     }
@@ -1655,6 +1705,7 @@
       syncWallboardClasses(); updateWallboardUi();
       setFlowRange(currentFlowRange);
       renderTableRows();
+      if (wallboardMode) renderSupplierRankings();
       if (wallboardMode && useFullscreen && document.documentElement.requestFullscreen && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
       if (!wallboardMode && document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
     }
@@ -1667,6 +1718,7 @@
       supplierWallboardMode = Boolean(enabled);
       syncWallboardClasses(); updateWallboardUi();
       renderTableRows();
+      if (supplierWallboardMode) renderSbBoard();
       if (supplierWallboardMode && useFullscreen && document.documentElement.requestFullscreen && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
       if (!supplierWallboardMode && document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
     }
@@ -1788,7 +1840,9 @@
       updateWallboardClock(); setInterval(updateWallboardClock, 1000);
       $$('[data-range]').forEach((button) => button.addEventListener('click', () => setFlowRange(button.dataset.range)));
       const searchInput = $('#globalSearch'), statusFilter = $('#statusFilter'), rangeFilter = $('#rangeFilter');
-      [searchInput, statusFilter].forEach((control) => control.addEventListener('input', applyFilters));
+      let searchTimer;
+      searchInput.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer=setTimeout(applyFilters,120); });
+      statusFilter.addEventListener('input',applyFilters);
       rangeFilter.addEventListener('change', () => {
         const isCustom = rangeFilter.value === 'custom';
         $('#dateStart').hidden = !isCustom;
