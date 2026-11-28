@@ -243,7 +243,7 @@ async function serveAsset(request, env, path) {
 async function reminderApi(request, env, session, body, path) {
   if (session.role !== 'admin') return error(403, 'FORBIDDEN', '需要管理员权限');
   const target = path === '/api/admin/reminders' ? '/settings' : path.slice('/api/admin/reminders'.length);
-  const allowed = request.method === 'GET' ? ['/settings', '/preview', '/history', '/warehouse', '/employees'] : ['/settings', '/connection', '/urgent/preview', '/urgent/send', '/warehouse', '/employees', '/employees/warehouse', '/employees/sync', '/settings/rules', '/settings/connection'];
+  const allowed = request.method === 'GET' ? ['/settings', '/configuration', '/factories', '/preview', '/history', '/warehouse', '/warehouse/settings', '/employees'] : ['/settings', '/connection', '/urgent/preview', '/urgent/send', '/warehouse', '/employees', '/employees/warehouse', '/employees/sync', '/settings/rules', '/settings/connection'];
   if (!allowed.includes(target)) return error(404, 'NOT_FOUND', '未找到此操作');
   if (!env.REMINDERS?.fetch || !env.REMINDER_GATEWAY_SECRET || env.REMINDER_GATEWAY_SECRET.length < 32) return error(503, 'REMINDERS_UNAVAILABLE', '提醒服务尚未配置');
   const query=target==='/employees'&&request.method==='GET'?'?'+new URLSearchParams({q:new URL(request.url).searchParams.get('q')||''}):'';
@@ -305,7 +305,7 @@ async function route(request, env) {
   if (/^\/settings\/(?:employees|qc|warehouse|notifications|history|connection)$/.test(path)) return session.role === 'admin' ? serveAsset(request, env, '/auth/reminders/') : error(403, 'FORBIDDEN', '需要管理员权限');
   if (path === '/cpk') return serveAsset(request, env, '/auth/cpk/');
   if (path.startsWith('/_worker.js') || path.startsWith('/server/')) return error(404, 'NOT_FOUND', '未找到此页面');
-  if (path.startsWith('/auth/') && !['/auth/accounts.js', '/auth/reminders.js', '/auth/reminder-i18n.js', '/auth/reminder-card-preview.js', '/auth/reminders.css', '/auth/cpk.js', '/auth/cpk-i18n.js', '/auth/cpk.css', '/auth/settings-nav.js', '/auth/settings-i18n.js', '/auth/settings.css', '/auth/employee-i18n.js', '/auth/employee-settings.js'].includes(path)) return error(404, 'NOT_FOUND', '未找到此页面');
+  if (path.startsWith('/auth/') && !['/auth/accounts.js', '/auth/reminders.js', '/auth/reminder-i18n.js', '/auth/reminder-card-preview.js', '/auth/reminders.css', '/auth/cpk.js', '/auth/cpk-i18n.js', '/auth/cpk.css', '/auth/settings-nav.js', '/auth/settings-i18n.js', '/auth/settings.css', '/auth/read-cache.js', '/auth/settings-router.js', '/auth/employee-i18n.js', '/auth/employee-settings.js'].includes(path)) return error(404, 'NOT_FOUND', '未找到此页面');
   return serveAsset(request, env, path);
 }
 export default {

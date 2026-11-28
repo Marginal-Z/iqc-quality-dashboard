@@ -33,12 +33,12 @@ export function initForms() {
   }));
 }
 export function message(el, value, success = false) { el.textContent = value; el.hidden = !value; el.classList.toggle('success', success); }
-export async function api(path, body, csrf) {
+export async function api(path, body, csrf, { signal } = {}) {
   let response, data;
   try {
-    response = await fetch(path, { method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store', headers: body === undefined ? {} : { 'Content-Type': 'application/json', ...(csrf ? { 'X-CSRF-Token': csrf } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+    response = await fetch(path, { method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store', signal, headers: body === undefined ? {} : { 'Content-Type': 'application/json', ...(csrf ? { 'X-CSRF-Token': csrf } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
     data = await response.json();
-  } catch { throw Object.assign(new Error(text('network')), { code: 'NETWORK_ERROR' }); }
+  } catch (error) { if (error.name === 'AbortError') throw error; throw Object.assign(new Error(text('network')), { code: 'NETWORK_ERROR' }); }
   if (!response.ok) { const error = new Error(authError(data.error, language, data.message || text('network'))); error.code = data.error; throw error; }
   return data;
 }

@@ -5,9 +5,11 @@ const normal = value => String(value || '').normalize('NFKC').trim().toLocaleLow
 const features = { new_tasks: 'qcNewTasks', urgent: 'qcUrgent', '合格': 'warehousePass', '特采': 'warehouseSpecial', '退货': 'warehouseReturn' };
 export function initEmployeeSettings({ view, request, factoryName, changed }) {
   let settings, warehouse, directory, people = [], selected, editing, removing;
-  let requestId = 0, searchTimer, pollTimer, loading = false, loadError = '';
-  const isWarehouse = view === 'warehouse';
-  const isEmployeeView = ['qc', 'warehouse'].includes(view);
+  let requestId = 0, searchTimer, pollTimer, searchController, pendingQuery = '', ready = false, loading = false, loadError = '';
+  const searchCache = new Map(); let allPeople;
+  let activeView = view;
+  let isWarehouse = view === 'warehouse';
+  const isEmployeeView = () => ['qc', 'warehouse'].includes(activeView);
   const summary = (name, caption = '') => {
     const root = document.createElement('div'); root.className = 'settings-person';
     const avatar = document.createElement('span'); avatar.className = 'person-avatar'; avatar.setAttribute('aria-hidden', 'true'); avatar.textContent = [...name][0]?.toUpperCase() || '?';
@@ -30,8 +32,10 @@ export function initEmployeeSettings({ view, request, factoryName, changed }) {
     return [...result.values()];
   }
   function renderRows() {
-    if (!isEmployeeView) return;
+    if (!isEmployeeView()) return;
+    $('employeeAliasesHeader').textContent = text(isWarehouse ? 'status' : 'employeeAliases');
     const root = $('employeeRows'); root.replaceChildren();
+    if (!ready) { const cell=root.insertRow().insertCell(); cell.colSpan=5;cell.className='empty';cell.textContent=text('busy');return; }
     const query = normal($('employeeFilter').value);
     for (const group of groups().filter(row => !query || normal([row.name, ...row.names].join(' ')).includes(query))) {
       const row = root.insertRow(); row.insertCell().append(summary(group.name));
@@ -49,7 +53,6 @@ export function initEmployeeSettings({ view, request, factoryName, changed }) {
       actions.append(edit, remove);
     }
     if (!root.rows.length) { const cell = root.insertRow().insertCell(); cell.colSpan = 5; cell.className = 'empty'; cell.textContent = text(query ? 'employeeFilterEmpty' : 'employeeNone'); }
-    $('employeeAliasesHeader').textContent = text(isWarehouse ? 'status' : 'employeeAliases');
   }
   function renderStatus() {
     let note = loadError;
@@ -88,18 +91,30 @@ export function initEmployeeSettings({ view, request, factoryName, changed }) {
   }
   function schedulePoll() {
     clearTimeout(pollTimer);
-    if (!document.hidden && (directory?.syncing || directory?.requested)) pollTimer = setTimeout(() => search(), 10000);
+    if (!document.hidden && (directory?.syncing || directory?.requested)) pollTimer = setTimeout(() => search(true), 10000);
   }
-  async function search() {
-    if (!isEmployeeView) return;
-    clearTimeout(searchTimer); const id = ++requestId;
-    loading = true; loadError = ''; renderPicker(); renderStatus();
+  function cachedSearch(query) {
+    const key = normal(query), now = Date.now();
+    if (allPeople?.until > now) return { ...allPeople.data, people: allPeople.data.people.filter(person => normal(person.name + ' ' + person.englishName).includes(key)) };
+    const hit = searchCache.get(key); return hit?.until > now ? hit.data : null;
+  }
+  async function search(fresh = false) {
+    if (!isEmployeeView()) return;
+    const query = !editing && $('employeeDialog').open ? $('employeeSearch').value : '';
+    if (!fresh && loading && searchController && !searchController.signal.aborted && pendingQuery === query) { renderPicker(); return; }
+    clearTimeout(searchTimer); searchController?.abort(); const id = ++requestId;
+    pendingQuery = query;
+    const cached = !fresh && cachedSearch(query);
+    if (cached) { directory = cached; people = cached.people; loading = false; loadError = ''; renderPicker(); renderStatus(); schedulePoll(); return; }
+    searchController = new AbortController(); loading = true; loadError = ''; renderPicker(); renderStatus();
     try {
-      const query = !editing && $('employeeDialog').open ? $('employeeSearch').value : '';
-      const result = await request('/employees?q=' + encodeURIComponent(query));
+      const result = await request('/employees?q=' + encodeURIComponent(query), undefined, { signal: searchController.signal });
       if (id !== requestId) return;
       directory = result; people = result.people;
-    } catch (error) { if (id === requestId) loadError = error.message; }
+      const entry = { data: result, until: Date.now() + 30000 };
+      searchCache.set(normal(query), entry); while (searchCache.size > 16) searchCache.delete(searchCache.keys().next().value);
+      if (!query && result.complete && !result.syncing && !result.hasMore && result.people.length === result.total) allPeople = entry;
+    } catch (error) { if (id === requestId && error.name !== 'AbortError') loadError = error.message; }
     finally { if (id === requestId) { loading = false; renderPicker(); renderStatus(); schedulePoll(); } }
   }
   function renderFunctions() {
@@ -124,19 +139,21 @@ export function initEmployeeSettings({ view, request, factoryName, changed }) {
   $('employeeSearch').addEventListener('input', () => {
     selected = undefined; $('employeeSelection').textContent = ''; $('employeeForm').querySelector('[type="submit"]').disabled = true;
     // Invalidate responses as soon as input changes, before the debounce expires.
-    requestId++; clearTimeout(searchTimer); loading = true; renderPicker(); searchTimer = setTimeout(search, 250);
+    requestId++; searchController?.abort(); clearTimeout(searchTimer);
+    if (cachedSearch($('employeeSearch').value)) search();
+    else { loading = true; renderPicker(); searchTimer = setTimeout(search, 180); }
   });
   $('employeeFilter').addEventListener('input', renderRows);
   $('employeeFactory').addEventListener('change', () => { selected = undefined; $('employeeSelection').textContent = ''; $('employeeForm').querySelector('[type="submit"]').disabled = true; renderPicker(); });
   $('addEmployee').addEventListener('click', () => openPicker());
   $('syncDirectory').addEventListener('click', async () => {
     $('syncDirectory').disabled = true;
-    try { await request('/employees/sync', {}); directory = { ...directory, requested: true }; loadError = ''; renderStatus(); clearTimeout(pollTimer); pollTimer = setTimeout(search, 10000); }
+    try { await request('/employees/sync', {}); allPeople = undefined; searchCache.clear(); directory = { ...directory, requested: true }; loadError = ''; renderStatus(); clearTimeout(pollTimer); pollTimer = setTimeout(() => search(true), 10000); }
     catch (error) { loadError = error.message; renderStatus(); }
   });
   for (const id of ['closeEmployeeDialog', 'cancelEmployee']) $(id).addEventListener('click', () => $('employeeDialog').close());
   $('cancelRemoveEmployee').addEventListener('click', () => $('removeEmployeeDialog').close());
-  $('employeeDialog').addEventListener('close', () => { selected = undefined; editing = undefined; requestId++; clearTimeout(searchTimer); loading = false; $('employeeForm').reset(); });
+  $('employeeDialog').addEventListener('close', () => { selected = undefined; editing = undefined; requestId++; searchController?.abort(); clearTimeout(searchTimer); loading = false; $('employeeForm').reset(); });
   $('employeeForm').addEventListener('submit', event => {
     event.preventDefault(); if (!selected) { message($('employeeDialogStatus'), text('chooseEmployeeFirst')); return; }
     submitForm(event.currentTarget, async () => {
@@ -159,11 +176,13 @@ export function initEmployeeSettings({ view, request, factoryName, changed }) {
       changed(settings, warehouse); renderRows(); $('removeEmployeeDialog').close(); message($('pageStatus'), text('saved'), true);
     });
   });
-  document.addEventListener('visibilitychange', () => { clearTimeout(pollTimer); if (!document.hidden && (directory?.syncing || directory?.requested)) search(); });
+  document.addEventListener('visibilitychange', () => { clearTimeout(pollTimer); if (!document.hidden && (directory?.syncing || directory?.requested)) search(true); });
   window.addEventListener('pagehide', () => { requestId++; clearTimeout(pollTimer); clearTimeout(searchTimer); });
   return {
+    activate(nextView) { requestId++; searchController?.abort(); clearTimeout(searchTimer); clearTimeout(pollTimer); ready = false; loading = false; activeView = nextView; isWarehouse = nextView === 'warehouse'; $('employeeFilter').value = ''; $('addEmployee').disabled=true; },
     update(nextSettings, nextWarehouse) { settings = nextSettings; warehouse = nextWarehouse; renderRows(); },
-    start() { if (isEmployeeView) { $('addEmployee').disabled = false; search(); } },
+    start() { if (isEmployeeView()) { ready = true; renderRows(); $('addEmployee').disabled = false; search(); } },
+    failure() { if(isEmployeeView()){renderRows();$('employeeRows').rows[0].cells[0].textContent=text('settingsUnavailable');} },
     localize() {
       $('employeeScope').textContent = text(isWarehouse ? 'warehouseEmployeeScope' : 'qcEmployeeScope');
       $('employeeRemoveDescription').textContent = text(isWarehouse ? 'warehouseEmployeeRemove' : 'qcEmployeeRemove');

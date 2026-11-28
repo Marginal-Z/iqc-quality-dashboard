@@ -128,6 +128,10 @@ test('reminder administration is role and CSRF protected, with no browser creden
   assert.equal((await f.request('/api/admin/reminders/employees', undefined, viewer.session)).status, 403);
   assert.equal((await f.request('/api/admin/reminders/employees', {}, f.admin, { 'X-CSRF-Token': '' })).status, 403);
   assert.equal((await f.request('/api/admin/reminders/employees', undefined, f.admin)).status, 200);
+  for(const path of ['configuration','warehouse/settings','factories']) {
+    assert.equal((await f.request('/api/admin/reminders/'+path,undefined,viewer.session)).status,403);
+    assert.equal((await f.request('/api/admin/reminders/'+path,undefined,f.admin)).status,200);
+  }
   for(const path of ['employees/warehouse','employees/sync']) {
     const count=calls.length;
     assert.equal((await f.request('/api/admin/reminders/'+path,{},viewer.session)).status,403);
