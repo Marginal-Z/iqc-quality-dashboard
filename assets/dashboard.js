@@ -854,6 +854,7 @@
       if (sbTrend12.length && sbTrendSnapshotKey === snapshotKey && Date.now() - sbTrendFetchedAt < 5 * 60 * 1000) return true;
       const seq = ++sbTrendSeq;
       sbTrendLoading = true;
+      const host = $('#sbTrendChart'); host?.setAttribute('aria-busy','true'); if(host)host.dataset.loadingLabel=ui('正在同步 QMS 数据…');
       try {
         const months = [];
         for (let i = 11; i >= 0; i--) months.push(monthRange(-i));
@@ -885,7 +886,7 @@
         renderSbTrendChart();
         return true;
       } catch (e) { console.error('fetchSbTrend', e); return false; }
-      finally { if (seq === sbTrendSeq) sbTrendLoading = false; }
+      finally { if (seq === sbTrendSeq) { sbTrendLoading = false; host?.setAttribute('aria-busy','false'); } }
     }
 
     function renderSbKpis() {
@@ -1311,6 +1312,7 @@
     let syncState = { loading: true, error: null, mode: null };
     function setSyncState(loading, error, mode) {
       syncState = { loading, error, mode };
+      document.body.dataset.syncState = loading ? 'loading' : error ? 'error' : 'ready';
       const dot = $('.sync-head .live-dot'), live = $('.sync-live'), copy = $('.sync-copy');
       if (loading) {
         dot.style.background = '#e5a43b'; live.textContent = 'SYNC'; live.style.color = '#b27b1d'; live.style.background = '#fff5de';

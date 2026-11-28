@@ -4,6 +4,8 @@ for (const path of ['assets/dashboard.js', 'assets/ui-i18n.js', 'assets/wallboar
   execFileSync(process.execPath, ['--check', path], { stdio: 'inherit' });
 }
 const html = readFileSync('index.html', 'utf8');
+if (!html.includes('assets/interface-motion.css')) throw new Error('Missing interface motion stylesheet');
+readFileSync('assets/interface-motion.css');
 for (const path of ['scripts/pages-retention.mjs', 'scripts/release-pages.mjs']) execFileSync(process.execPath, ['--check', path], { stdio: 'inherit' });
 for (const path of ['server/capability.mjs', 'server/quality.mjs', 'server/reminders/warehouse.mjs', 'server/reminders/employees.mjs', 'server/reminders/directory.mjs', 'server/reminders/runtime.mjs', 'server/directory-scheduler.mjs', 'auth/employee-settings.js', 'auth/read-cache.js', 'auth/settings-router.js', 'auth/cpk.js', 'auth/cpk-i18n.js', 'auth/settings-nav.js', 'auth/settings-i18n.js']) execFileSync(process.execPath, ['--check', path], { stdio: 'inherit' });
 execFileSync(process.execPath, ['--check', 'auth/errors.js'], { stdio: 'inherit' });

@@ -1,5 +1,22 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
+const vm=require('node:vm');
+const {readFileSync}=require('node:fs');
+
+test('loading feedback stays active for concurrent reads and clears on failure or cancellation',async()=>{
+  const waiting=[],context={document:{body:{dataset:{}}},localStorage:{getItem:()=>null},authError:(_code,_lang,message)=>message,fetch:()=>new Promise((resolve,reject)=>waiting.push({resolve,reject}))};
+  vm.createContext(context);
+  const source=readFileSync('auth/client.js','utf8').replace(/^import .*;\r?\n/,'').replaceAll('export ','');
+  vm.runInContext(source+'\nthis.clientApi=api;',context);
+  const first=context.clientApi('/one'),second=context.clientApi('/two');
+  assert.equal(context.document.body.dataset.networkBusy,'true');
+  waiting[0].resolve({ok:true,json:async()=>({ok:true})});await first;
+  assert.equal(context.document.body.dataset.networkBusy,'true');
+  waiting[1].reject(Object.assign(new Error('superseded'),{name:'AbortError'}));await assert.rejects(second,{name:'AbortError'});
+  assert.equal(context.document.body.dataset.networkBusy,'false');
+  const failed=context.clientApi('/failed');waiting[2].reject(new Error('offline'));await assert.rejects(failed,{code:'NETWORK_ERROR'});
+  assert.equal(context.document.body.dataset.networkBusy,'false');
+});
 test('memory reads coalesce requests, expire, isolate callers and discard failed or invalidated entries',async()=>{
   const {createReadCache}=await import('../auth/read-cache.js');let calls=0,now=0,finish;
   const cache=createReadCache(()=>{calls++;return new Promise(resolve=>{finish=resolve;});},{clock:()=>now,ttl:100});

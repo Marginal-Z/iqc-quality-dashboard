@@ -89,6 +89,8 @@ test('company directory continues past 200 employees and searches server-side wi
   await f.sync();const partial=await f.directory.searchDirectory(f.env,'Target');assert.equal(partial.syncing,true);assert.equal(partial.complete,false);
   for(let step=0;step<5&&(await f.directory.directoryStatus(f.env)).stage!=='idle';step++)await f.sync();const result=await f.directory.searchDirectory(f.env,'company search');assert.equal(result.complete,true);assert.equal(result.total,217);assert.equal(result.people.length,1);assert.equal(result.people[0].name,'Company Search Target');
   assert.equal((await f.directory.searchDirectory(f.env,'%')).people.length,0);
+  assert.equal((await f.store.readSettings(f.env)).recipients.length,0,'directory access must not subscribe searchable employees');
+  assert.equal((await f.db.prepare('SELECT COUNT(*) count FROM reminder_deliveries').first()).count,0,'indexing names must not enqueue business messages');
 });
 
 test('QC employees have independent automatic and urgent switches and warehouse edits cannot overwrite them',async t=>{
