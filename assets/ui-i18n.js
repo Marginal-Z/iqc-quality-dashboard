@@ -1,6 +1,7 @@
 // Display translations only. QMS records, identifiers and filter values stay unchanged.
 const UI_TEXT = {
-  '云端持续同步 · 任务约 10 秒 · 统计约 30 秒': ['Cloud sync continues · tasks ~10 sec · statistics ~30 sec', 'คลาวด์ซิงค์ต่อเนื่อง · งานประมาณ 10 วินาที · สถิติประมาณ 30 วินาที'],
+  '云端同步受限 · 已切换实时查询': ['Cloud sync limited · using live QMS queries', 'คลาวด์ซิงค์ถูกจำกัด · ใช้การดึงข้อมูล QMS สด'],
+  '云端持续同步 · 任务约 {live} 秒 · 统计约 {statistics} 秒': ['Cloud sync continues · tasks ~{live} sec · statistics ~{statistics} sec', 'คลาวด์ซิงค์ต่อเนื่อง · งานประมาณ {live} วินาที · สถิติประมาณ {statistics} วินาที'],
   '云端同步延迟 · 保留最近成功数据': ['Cloud sync delayed · showing the last successful data', 'คลาวด์ซิงค์ล่าช้า · แสดงข้อมูลล่าสุดที่ซิงค์สำเร็จ'],
   'Cpk 分析': ['Cpk analysis', 'การวิเคราะห์ Cpk'],
   '急料通知': ['Urgent inspection notice', 'แจ้งตรวจวัสดุเร่งด่วน'],

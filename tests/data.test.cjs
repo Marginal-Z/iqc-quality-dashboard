@@ -543,3 +543,26 @@ test('older cloud live snapshots cannot overwrite newer task data when full stat
   payload={...payload,liveAt:time-10000,statisticsAt:time+1,active:[{orderNumber:'OLD',inspectionStatus:'0',createDate:today}]};await a.run('loadDashboardData(true)');assert.equal(a.run('DASH.liveTasks[0].orderNumber'),'NEW');
   payload.factoryCode='DGXC';assert.equal(await a.run('loadDashboardData(true)'),false);assert.equal(a.run('DASH.liveTasks[0].orderNumber'),'NEW');
 });
+
+test('a cloud service quota failure falls back to authenticated QMS reads without browser record persistence',async()=>{
+  const a=app();a.ctx.window.IQC_RUNTIME={authentication:true,cloudSync:true};const today=a.run('todayStr()');let queries=0;
+  a.ctx.fetch=async()=>({ok:false,status:503,json:async()=>({error:'SERVICE_UNAVAILABLE'})});
+  a.ctx.qmsSelectAll=async filter=>{queries++;return filter.inspectionStatus==='0'?[{orderNumber:'RECOVERED',inspectionStatus:'0',createDate:today}]:[];};
+  a.ctx.qmsRequest=async()=>({data:[{code:'STTH',name:'泰国协创'}]});
+  assert.equal(await a.run('loadDashboardData()'),true);assert.equal(a.run('DASH.pendingTotal'),1);assert.equal(a.run('syncState.mode'),'direct');assert.equal(a.run('cloudEnabled()'),false);assert.equal(queries,4);assert.equal(a.store.has('qms_dash_cache'),false);
+  await a.run('loadFactories()');assert.equal(a.run('FACTORIES[0].code'),'STTH');
+});
+
+test('cloud warming and factory cancellation do not turn off independent cloud reads',async()=>{
+  const a=app();a.ctx.window.IQC_RUNTIME={authentication:true,cloudSync:true};a.ctx.fetch=async()=>({ok:false,status:503,json:async()=>({error:'SNAPSHOT_WARMING'})});
+  assert.equal(await a.run('loadDashboardData()'),false);assert.equal(a.run('cloudEnabled()'),true);
+  a.run('factoryRequests.abort()');await assert.rejects(a.run("cloudRead('full')"),{name:'AbortError'});assert.equal(a.run('cloudEnabled()'),true);
+});
+
+test('non-JSON gateway failures recover but malformed successful snapshots remain rejected',async()=>{
+  const a=app();a.ctx.window.IQC_RUNTIME={authentication:true,cloudSync:true};
+  a.ctx.fetch=async()=>({ok:false,status:502,json:async()=>{throw new SyntaxError('gateway HTML');}});
+  await assert.rejects(a.run("cloudRead('full')"),error=>error.cloudUnavailable===true);
+  a.ctx.fetch=async()=>({ok:true,status:200,json:async()=>{throw new SyntaxError('malformed snapshot');}});
+  await assert.rejects(a.run("cloudRead('full')"),error=>!error.cloudUnavailable);
+});

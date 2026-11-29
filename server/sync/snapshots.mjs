@@ -3,6 +3,7 @@ import { queryQms, localDate } from '../pending-inspections.mjs';
 
 const DOCUMENTS = '/qmsSupplierQuality/iqc/documents/selectPage';
 export const SYNC_MS = Object.freeze({ live: 10000, statistics: 30000, history: 3600000 });
+export const cadenceFor = factory => factory==='STTH'?SYNC_MS:{live:60000,statistics:300000,history:21600000};
 export const validFactory = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(value);
 const fields = ['orderNumber','materialNumber','materialName','materialCategory','supplierName','supplierCode','qty','expeditedFlagName','createDate','inspectorName','taskName','inspectionStatus','inspectionStatusName','syncInspectionResultName','totalTime'];
 const failure = code => Object.assign(new Error(code), {code});
@@ -103,7 +104,8 @@ export async function readSnapshot(storage, kind, time = Date.now()) {
   return storage.transaction(async tx => {
     const state = await tx.get('state');
     if (!state?.factory) throw failure('SNAPSHOT_WARMING');
-    const meta = {factoryCode:state.factory,liveAt:state.liveAt||0,statisticsAt:state.statisticsAt||0,trendAt:state.trendAt||0,errors:state.errors||{},liveIntervalMs:SYNC_MS.live,statisticsIntervalMs:SYNC_MS.statistics};
+    const cadence=cadenceFor(state.factory);
+    const meta = {factoryCode:state.factory,liveAt:state.liveAt||0,statisticsAt:state.statisticsAt||0,trendAt:state.trendAt||0,errors:state.errors||{},liveIntervalMs:cadence.live,statisticsIntervalMs:cadence.statistics};
     const period = monthRange(time).start.slice(0,7);
     if (kind === 'status') return {...meta,ready:Boolean(state.statisticsPeriod===period&&state.heads.active&&state.heads.overdue&&state.heads.month&&state.heads.prevMonth),totals:Object.fromEntries(Object.entries(state.heads).map(([key,head])=>[key,head.total]))};
     if (kind === 'trend') {
@@ -146,8 +148,9 @@ async function historyPoint(env,factory,range,options){
 export async function syncFactory(env,storage,{clock=Date.now}={}){
   let state=await storage.get('state');if(!validFactory(state?.factory))throw failure('INVALID_FACTORY');
   const started=clock(),range=monthRange(started),previous=monthRange(started,-1),period=range.start.slice(0,7),factory=state.factory;
+  const cadence=cadenceFor(factory);
   const options={budget:{used:0,limit:26},retries:1,timeoutMs:20000},due=Boolean(state.statisticsWork)||(state.statisticsPeriod!==period||started>=(state.nextStatisticsAt||0))&&started>=(state.statisticsRetryAt||0);
-  const liveDue=!state.heads.active||started-(state.liveAt||0)>=SYNC_MS.live;
+  const liveDue=!state.heads.active||started-(state.liveAt||0)>=cadence.live;
   const requests=liveDue?[rowsFor(env,factory,{inspectionStatus:'0'},options),rowsFor(env,factory,{inspectionStatus:'2'},options)]:[];
   const results=await Promise.allSettled(requests),update={errors:{}},data={};
   const liveError=results.slice(0,2).find(result=>result.status==='rejected');
@@ -168,7 +171,7 @@ export async function syncFactory(env,storage,{clock=Date.now}={}){
       }
       if(Object.values(work.jobs).length===2&&Object.values(work.jobs).every(job=>job.complete)){
         const statisticsData={};for(const [kind,job] of Object.entries(work.jobs))statisticsData[kind]=completed[kind]||await readRows(storage,{keys:job.keys,total:job.total});Object.assign(data,statisticsData);
-        update.statisticsAt=clock();update.statisticsPeriod=period;update.errors.statistics='';update.statisticsWork=null;update.statisticsRetryAt=0;update.nextStatisticsAt=Math.max(clock(),work.startedAt+SYNC_MS.statistics);
+        update.statisticsAt=clock();update.statisticsPeriod=period;update.errors.statistics='';update.statisticsWork=null;update.statisticsRetryAt=0;update.nextStatisticsAt=Math.max(clock(),work.startedAt+cadence.statistics);
         update.cleanup=Object.values(work.jobs).flatMap(job=>job.keys);
       }else{
         for(const [kind,rows] of Object.entries(completed)){
@@ -177,7 +180,7 @@ export async function syncFactory(env,storage,{clock=Date.now}={}){
         }
         update.statisticsWork=work;update.errors.statistics='';
       }
-    }catch(error){update.errors.statistics=errorCode(error);update.statisticsWork=null;update.statisticsRetryAt=clock()+SYNC_MS.statistics;update.nextStatisticsAt=clock()+SYNC_MS.statistics;for(const job of Object.values(work.jobs))if(job.keys?.length)await storage.delete(job.keys);}
+    }catch(error){update.errors.statistics=errorCode(error);update.statisticsWork=null;update.statisticsRetryAt=clock()+cadence.statistics;update.nextStatisticsAt=clock()+cadence.statistics;for(const job of Object.values(work.jobs))if(job.keys?.length)await storage.delete(job.keys);}
   }
   const cleanup=update.cleanup||[];delete update.cleanup;
   state=await publish(storage,data,update);
@@ -192,9 +195,9 @@ export async function syncFactory(env,storage,{clock=Date.now}={}){
       if(work.length===10){
         if(state.statisticsPeriod!==period)throw failure('SNAPSHOT_WARMING');
         const recent=await storage.transaction(async tx=>{const current=await tx.get('state');return [{month:previous.start.slice(0,7),...summarize(await readRows(tx,current.heads.prevMonth))},{month:period,...summarize(await readRows(tx,current.heads.month))}];});
-        state=await publish(storage,{trend:[...work,...recent]},{trendPeriod:period,historyPeriod:period,historyWork:[],nextHistoryAt:clock()+SYNC_MS.history,historyRetryAt:0,trendAt:clock(),errors:{trend:''}});
+        state=await publish(storage,{trend:[...work,...recent]},{trendPeriod:period,historyPeriod:period,historyWork:[],nextHistoryAt:clock()+cadence.history,historyRetryAt:0,trendAt:clock(),errors:{trend:''}});
       }else state=await publish(storage,{}, {historyPeriod:period,historyWork:work,nextHistoryAt:0,historyRetryAt:0,errors:{trend:''}});
     }catch(error){state=await publish(storage,{}, {historyRetryAt:clock()+60000,errors:{trend:errorCode(error)}});}
   }
-  return {factory,liveAt:state.liveAt||0,statisticsAt:state.statisticsAt||0,errors:state.errors,requests:options.budget.used,nextAt:state.statisticsWork&&!state.errors.live?clock()+250:Math.max(clock()+250,started+Math.min(120000,SYNC_MS.live*2**Math.min(4,state.failures||0)))};
+  return {factory,liveAt:state.liveAt||0,statisticsAt:state.statisticsAt||0,errors:state.errors,requests:options.budget.used,nextAt:state.statisticsWork&&!state.errors.live?clock()+250:Math.max(clock()+250,started+Math.min(120000,cadence.live*2**Math.min(4,state.failures||0)))};
 }
