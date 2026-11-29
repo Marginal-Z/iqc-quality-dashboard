@@ -5,6 +5,7 @@ import { createSettingsRouter, settingsView } from './settings-router.js';
 import { initSettingsNavigation, updateSettingsNavigation } from './settings-nav.js';
 import { initEmployeeSettings } from './employee-settings.js';
 import { renderReminderCard } from './reminder-card-preview.js';
+import '../assets/factory-brand.js';
 addTranslations(reminderTranslations);
 initForms();
 
@@ -22,7 +23,7 @@ let csrf = '', user, settings, factories = [], warehouse;
 let history = [], warehouseHistory = [], previewData;
 const dirtyForms = new Set();
 const time = value => value ? new Intl.DateTimeFormat(document.documentElement.lang, { timeZone: 'Asia/Bangkok', dateStyle: 'short', timeStyle: 'medium', hourCycle: 'h23' }).format(new Date(value * 1000)) : text('noCheck');
-const factoryName = code => code === 'STTH' ? 'SHARETRONIC Thailand' : code === 'DGXC' ? text('factoryDongguan') : factories.find(row => row.code === code)?.name || code;
+const factoryName = code => IQCFactoryBrand.displayName(code, factories.find(row => row.code === code)?.name);
 const personName = id => settings?.policies?.find(person => person.open_id === id)?.display_name;
 function errorText(code) {
   const key = 'error_' + code;
@@ -62,7 +63,7 @@ function renderMetadata() {
 function renderFactories() {
   const selected = new Set([...$('reminderFactories').querySelectorAll('input:checked')].map(input => input.value));
   $('reminderFactories').replaceChildren();
-  for (const factory of factories) { const label = document.createElement('label'), input = document.createElement('input'), span = document.createElement('span'); input.type = 'checkbox'; input.value = factory.code; input.checked = selected.has(factory.code); span.textContent = factoryName(factory.code); span.classList.toggle('factory-thailand', factory.code === 'STTH'); label.append(input, span); $('reminderFactories').append(label); }
+  for (const factory of factories) { const label = document.createElement('label'), input = document.createElement('input'), span = document.createElement('span'); input.type = 'checkbox'; input.value = factory.code; input.checked = selected.has(factory.code); span.textContent = factoryName(factory.code); span.classList.toggle('factory-brand', true); label.append(input, span); $('reminderFactories').append(label); }
 }
 function applyRuleFields() {
   $('reminderEnabled').checked = settings.enabled; $('dailyStart').value = settings.dailyStart;

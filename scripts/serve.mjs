@@ -5,6 +5,7 @@ files['/assets/incoming-wallboard.css'] = ['assets/incoming-wallboard.css', 'tex
 files['/assets/tablet.css'] = ['assets/tablet.css', 'text/css'];
 files['/assets/enterprise-ui.css'] = ['assets/enterprise-ui.css', 'text/css'];
 files['/assets/interface-motion.css'] = ['assets/interface-motion.css', 'text/css'];
+files['/assets/factory-brand.js'] = ['assets/factory-brand.js', 'text/javascript'];
 files['/assets/settings.css'] = ['assets/settings.css', 'text/css'];
 files['/assets/favicon.svg'] = ['assets/favicon.svg', 'image/svg+xml'];
 files['/assets/runtime-config.js'] = ['assets/runtime-config.js', 'text/javascript'];

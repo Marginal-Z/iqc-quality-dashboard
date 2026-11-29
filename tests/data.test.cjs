@@ -11,6 +11,7 @@ function app(savedLocale) {
     document: { body: {dataset:{}}, querySelector(s) { if (!elements.has(s)) elements.set(s, { dataset: {}, style: {}, setAttribute(key,value){this[key]=value;}, classList: { toggle() {}, remove() {} } }); return elements.get(s); }, querySelectorAll() { return []; } },
     localStorage: { getItem(k) { return store.get(k) || null; }, setItem(k, v) { store.set(k, v); } }
   });
+  vm.runInContext(fs.readFileSync('assets/factory-brand.js', 'utf8'), ctx);
   vm.runInContext(fs.readFileSync('assets/ui-i18n.js', 'utf8'), ctx);
   vm.runInContext(source.slice(0, source.lastIndexOf('    applyLocale();')), ctx);
   vm.runInContext('const originalRenderSbBoard = renderSbBoard;', ctx);
@@ -472,13 +473,18 @@ test('English + Thai restores a distinct saved locale and combines keyed and sou
   a.run("locale='mix'"); assert.equal(a.run("ui('当日检验任务')"),'当日检验任务 · งานตรวจวันนี้');
 });
 
-test('factory presentation is translated consistently without changing QMS identity or stored source names', () => {
+test('all factory brands stay consistent across locales without changing QMS identity or source names', () => {
   const a = app();
-  for(const [lang,dongguan] of [['zh','东莞协创'],['en','SHARETRONIC Dongguan'],['th','SHARETRONIC ตงก่วน']]) {
+  for(const lang of ['zh','en','th','mix','en-th']) {
     a.run(`locale=${JSON.stringify(lang)}; currentFactory={code:'STTH',name:'泰国协创'}; applyFactory();`);
     for(const selector of ['#plantName','#wallboardFactory','#wallboardFlowPlant']) assert.equal(a.elements.get(selector).textContent,'SHARETRONIC Thailand');
     assert.equal(a.run('QMS_CONFIG.factoryName'),'泰国协创'); assert.equal(a.run('QMS_CONFIG.factoryCode'),'STTH');
-    assert.equal(a.run("factoryDisplayName('DGXC','东莞协创')"),dongguan);
+    for(const [code,location] of [['TXXC','Tangxia'],['STTH','Thailand'],['YTXC','Yantian'],['BSXC','Bonded Zone'],['AHXC','Anhui'],['PHXC','PH'],['DGXC','Dongguan']]){
+      assert.equal(a.run(`factoryDisplayName('${code}','原始工厂名称')`),'SHARETRONIC '+location);
+      a.run(`FACTORIES=[{code:'${code}',name:'原始工厂名称'}];renderFactoryList()`);
+      assert.ok(a.elements.get('#factoryList').innerHTML.includes('factory-item-name factory-brand'));
+      assert.ok(a.elements.get('#factoryList').innerHTML.includes(`data-code="${code}"`));
+    }
     assert.equal(a.run("factoryDisplayName('CUSTOM','未映射企业原名')"),'未映射企业原名');
   }
 });
@@ -486,7 +492,7 @@ test('factory presentation is translated consistently without changing QMS ident
 test('translated task labels preserve material names, people, supplier identities and raw filtering values', () => {
   const a = app(); a.run("locale='en'; QMS_CONFIG.factoryCode='STTH'; QMS_CONFIG.factoryName='泰国协创';");
   const markup=a.run("rowHtml({orderNumber:'DEMO-001',materialNumber:'PART-001',materialName:'业务物料原名',materialCategory:'结构件',supplierName:'业务供应商原名',supplierCode:'S001',inspectorName:'检验员原名',taskName:'已同步',inspectionStatus:'1'})");
-  for(const value of ['DEMO-001','PART-001','业务物料原名','业务供应商原名','检验员原名','Structural parts','Synced','SHARETRONIC Thailand','factory-thailand']) assert.ok(markup.includes(value),value);
+  for(const value of ['DEMO-001','PART-001','业务物料原名','业务供应商原名','检验员原名','Structural parts','Synced','SHARETRONIC Thailand','factory-brand']) assert.ok(markup.includes(value),value);
   a.run("FACTORIES=[{code:'STTH',name:'泰国协创'}]; sbSuppliersData=[{name:'业务供应商原名',categories:['结构件']}]; renderSbFilters();");
   assert.match(a.elements.get('#sbCategoryFilter').innerHTML,/value="结构件">Structural parts/);
   assert.match(a.elements.get('#sbFactoryFilter').innerHTML,/value="STTH">SHARETRONIC Thailand/);

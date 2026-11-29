@@ -16,7 +16,7 @@
   } });
   window.fetch = async (_url, init) => {
     const { path, query: q } = JSON.parse(init.body);
-    if (path.endsWith('/factory')) return Response.json({ status: 200, data: [{ dictValue: 'STTH', dictLabel: 'Fixture factory' }] });
+    if (path.endsWith('/factory')) return Response.json({ status: 200, data: ['TXXC','STTH','YTXC','BSXC','AHXC','PHXC','DGXC'].map(code=>({code,name:'Synthetic factory '+code})) });
     let list = rows;
     const param = k => q[`searchParams[${k}]`];
     if (param('createDateStart')) list = list.filter(r => r.createDate >= param('createDateStart'));

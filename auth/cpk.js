@@ -1,5 +1,6 @@
 import { api, addTranslations, initForms, text, translate, message } from './client.js';
 import { capabilityTranslations } from './cpk-i18n.js';
+import '../assets/factory-brand.js';
 addTranslations(capabilityTranslations); initForms();
 const $ = id => document.getElementById(id), charts = new Map(); let report = null, csrf = '', busy = false;
 const fmt = value => value === null || !Number.isFinite(value) ? '—' : value !== 0 && (Math.abs(value)<.0001 || Math.abs(value)>1e6) ? value.toExponential(3) : value.toLocaleString(undefined,{maximumFractionDigits:5});
@@ -58,8 +59,8 @@ window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();
 window.addEventListener('storage',event=>{if(event.key==='iqc_logout_event')location.replace('/login');});
 try {
   const user=await api('/api/auth/me');csrf=user.csrfToken;const data=await api('/api/quality/factories');$('factory').replaceChildren();
-  for(const factory of data.factories){const option=document.createElement('option');option.value=factory.code;option.textContent=factory.code==='STTH'?'SHARETRONIC Thailand':factory.name;$('factory').append(option);}
+  for(const factory of data.factories){const option=document.createElement('option');option.value=factory.code;option.textContent=IQCFactoryBrand.displayName(factory.code,factory.name);option.className='factory-brand';$('factory').append(option);}
   if(data.factories.some(factory=>factory.code==='STTH'))$('factory').value='STTH';
-  const factoryStyle=()=>$('factory').classList.toggle('factory-thailand',$('factory').value==='STTH');factoryStyle();$('factory').addEventListener('change',factoryStyle);
+  const factoryStyle=()=>$('factory').classList.toggle('factory-brand',Boolean($('factory').value));factoryStyle();$('factory').addEventListener('change',factoryStyle);
   $('factory').disabled=false;$('analyze').disabled=false;
 }catch(error){if(error.code==='UNAUTHENTICATED')location.replace('/login?next=%2Fcpk');else message($('cpkStatus'),text('queryFailed'));}

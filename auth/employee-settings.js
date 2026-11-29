@@ -39,7 +39,7 @@ export function initEmployeeSettings({ view, request, factoryName, changed }) {
     const query = normal($('employeeFilter').value);
     for (const group of groups().filter(row => !query || normal([row.name, ...row.names].join(' ')).includes(query))) {
       const row = root.insertRow(); row.insertCell().append(summary(group.name));
-      const factory = row.insertCell(); factory.textContent = factoryName(group.factoryCode); factory.classList.toggle('factory-thailand', group.factoryCode === 'STTH');
+      const factory = row.insertCell(); factory.textContent = factoryName(group.factoryCode); factory.classList.toggle('factory-brand', true);
       row.insertCell().textContent = isWarehouse ? text(group.enabled ? 'enabled' : 'disabled') : group.names.join('、');
       const functions = row.insertCell(); functions.className = 'employee-functions';
       if (!isWarehouse && !group.enabled) { const badge = document.createElement('span'); badge.className = 'badge'; badge.textContent = text('disabled'); functions.append(badge); }
@@ -133,6 +133,7 @@ export function initEmployeeSettings({ view, request, factoryName, changed }) {
     $('employeeDialogTitle').textContent = text(group ? 'employeeEdit' : isWarehouse ? 'warehouseEmployeeAdd' : 'qcEmployeeAdd');
     $('employeeMappingFields').hidden = isWarehouse;
     $('employeeFactory').replaceChildren(...(isWarehouse ? ['STTH'] : settings.factories).map(code => new Option(factoryName(code), code)));
+    $('employeeFactory').classList.toggle('factory-brand', true);
     if (group) { $('employeeFactory').value = group.factoryCode; $('employeeAliases').value = group.names.join('\n'); $('employeeSearch').value = group.name; }
     $('employeeAliasesDetails').open = Boolean(group); $('employeeEnabled').checked = group ? group.enabled : true;
     $('employeeSelection').textContent = ''; $('employeeForm').querySelector('[type="submit"]').disabled = !selected;

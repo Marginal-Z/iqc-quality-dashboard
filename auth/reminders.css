@@ -1,4 +1,4 @@
-.factory-thailand { color: #cf1322; }
+.factory-brand { color: #cf1322; }
 .section-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
 .section-heading h2 { margin: 0; }
 .enable-label, .factory-options label { display: inline-flex; gap: 10px; align-items: center; min-height: 44px; margin: 0; }
