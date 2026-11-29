@@ -6,7 +6,7 @@ for (const path of ['assets/dashboard.js', 'assets/ui-i18n.js', 'assets/wallboar
 const html = readFileSync('index.html', 'utf8');
 execFileSync(process.execPath,['--check','assets/factory-brand.js'],{stdio:'inherit'});
 if(!html.includes('assets/factory-brand.js'))throw new Error('Missing shared factory display catalog');
-for(const path of ['server/sync/runtime.mjs','server/sync/snapshots.mjs','server/sync/storage.mjs'])execFileSync(process.execPath,['--check',path],{stdio:'inherit'});
+for(const path of ['server/sync/runtime.mjs','server/sync/snapshots.mjs','server/sync/storage.mjs','server/sync/budget.mjs'])execFileSync(process.execPath,['--check',path],{stdio:'inherit'});
 if (!html.includes('assets/interface-motion.css')) throw new Error('Missing interface motion stylesheet');
 readFileSync('assets/interface-motion.css');
 for (const path of ['scripts/pages-retention.mjs', 'scripts/release-pages.mjs']) execFileSync(process.execPath, ['--check', path], { stdio: 'inherit' });

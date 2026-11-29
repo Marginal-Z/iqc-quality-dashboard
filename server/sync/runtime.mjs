@@ -2,6 +2,7 @@ import {DurableObject,WorkerEntrypoint} from 'cloudflare:workers';
 import {listReminderFactories} from '../pending-inspections.mjs';
 import {validFactory,publish,readSnapshot,syncFactory} from './snapshots.mjs';
 import {SnapshotStorage} from './storage.mjs';
+import {usageBudget} from './budget.mjs';
 let registryCache;
 async function factoriesFor(env){
   if(registryCache?.until>Date.now())return registryCache.factories;
@@ -18,18 +19,29 @@ export class FactorySnapshot extends DurableObject {
     if(!state)await publish(this.snapshots,{}, {factory});
     if(!this.running&&!(await this.ctx.storage.getAlarm()))await this.ctx.storage.setAlarm(Date.now()+1+Math.max(0,Math.min(10000,Number(delay)||0)));
   }
-  async read(kind){return readSnapshot(this.snapshots,kind);}
+  async read(kind){
+    const data=await readSnapshot(this.snapshots,kind),usage=await this.ctx.storage.get('usage');
+    return {...data,quotaLimited:usageBudget(data.factoryCode,usage,Date.now()).paused};
+  }
   async response(kind){
     try{return {stream:Response.json(await this.read(kind)).body};}
-    catch(error){return {error:error.code||'SNAPSHOT_WARMING'};}
+    catch(error){return {error:error.code||'SNAPSHOT_UNAVAILABLE'};}
   }
   async alarm(){
-    this.running=true;let next=Date.now()+30000;
+    this.running=true;const started=Date.now();let next=started+30000,factory,previousUsage;
     try{
+      factory=(await this.snapshots.get('state'))?.factory;
+      previousUsage=await this.ctx.storage.get('usage');
+      const gate=usageBudget(factory,previousUsage,started);
+      if(gate.paused){next=gate.nextAt;return;}
       const result=await syncFactory(this.env,this.snapshots);next=result.nextAt;
       if(Object.values(result.errors||{}).some(Boolean)||Date.now()-(this.reportedAt||0)>=60000){console.log('IQC cloud sync',JSON.stringify(result));this.reportedAt=Date.now();}
     }catch(error){console.log('IQC cloud sync failed',JSON.stringify({code:error.code||'SYNC_UNAVAILABLE'}));}
-    finally{await this.ctx.storage.setAlarm(next);this.running=false;}
+    finally{
+      try{
+        if(factory){const usage=usageBudget(factory,previousUsage,started,Date.now(),next);next=usage.nextAt;await this.ctx.storage.put('usage',usage);}
+      }finally{try{await this.ctx.storage.setAlarm(next);}finally{this.running=false;}}
+    }
   }
 }
 export class FactoryRegistry extends DurableObject {
@@ -38,7 +50,7 @@ export class FactoryRegistry extends DurableObject {
     let state=await this.ctx.storage.get('registry')||{};const time=Date.now();
     if(!state.factories||time-(state.updatedAt||0)>=3600000){
       const factories=await listReminderFactories(this.env);
-      if(!factories.length||factories.length>8||factories.some(row=>!validFactory(row.code))||new Set(factories.map(row=>row.code)).size!==factories.length)throw Error('FACTORY_SCOPE_LIMIT');
+      if(!factories.length||factories.length>7||factories.some(row=>!validFactory(row.code))||new Set(factories.map(row=>row.code)).size!==factories.length)throw Error('FACTORY_SCOPE_LIMIT');
       state={...state,factories,updatedAt:time};await this.ctx.storage.put('registry',state);
     }
     if(time-(state.ensuredAt||0)>=300000){

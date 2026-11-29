@@ -74,3 +74,18 @@ test('buffered metadata rolls back on storage failure and eventually checkpoints
   await assert.rejects(f.core.publish(buffered,{active:[{orderNumber:'B'}]},{liveAt:f.state.time+1}));assert.deepEqual(await buffered.get('state'),initial);
   f.storage.reject=null;f.state.time+=60000;await f.core.publish(buffered,{}, {liveAt:f.state.time});assert.equal((await f.storage.get('state')).liveAt,f.state.time);
 });
+
+test('non-primary factories have bounded cloud polling and report their actual target cadence',async()=>{
+  const f=await fixture();await f.core.publish(f.storage,{}, {factory:'DGXC'});await f.cycle();f.state.calls=[];f.state.time+=10000;await f.cycle();
+  assert.equal(f.state.calls.filter(row=>row.query.pageSize==='5000').length,0);
+  const status=await f.core.readSnapshot(f.storage,'status',f.state.time);assert.equal(status.liveIntervalMs,60000);assert.equal(status.statisticsIntervalMs,300000);
+});
+
+test('alarm budgets spread measured wall time, stop at a daily cap and reset at UTC midnight',async()=>{
+  const {usageBudget}=await import('../server/sync/budget.mjs'),start=Date.parse('2026-11-29T00:00:00Z');
+  const slow=usageBudget('DGXC',null,start,start+30000,start+60000);assert.ok(slow.nextAt>start+60000);assert.equal(slow.usedMs,30000);
+  const paused=usageBudget('DGXC',{day:'2026-11-29',usedMs:4000000},start+3600000);assert.equal(paused.paused,true);assert.equal(paused.nextAt,start+86400000);
+  const fresh=usageBudget('DGXC',paused,start+86400000);assert.equal(fresh.paused,false);assert.equal(fresh.usedMs,0);
+  const allocation=['STTH','DGXC','TXXC','AHXC','PHXC','BSXC','YTXC'].reduce((sum,factory)=>sum+usageBudget(factory,null,start).limitMs,0);
+  assert.equal(allocation/1000*.128,6144);
+});

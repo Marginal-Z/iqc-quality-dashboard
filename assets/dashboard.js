@@ -87,7 +87,10 @@
     let factoryRequests = new AbortController();
     let statisticsSnapshot = null, liveSnapshot = null;
     let cloudLiveAt=0,cloudStatisticsAt=0;
-    const cloudEnabled=()=>Boolean(window.IQC_RUNTIME?.cloudSync);
+    let cloudIntervals={live:10,statistics:30};
+    let cloudSourceFailed=false;
+    const cloudEnabled=()=>Boolean(window.IQC_RUNTIME?.cloudSync&&!cloudSourceFailed);
+    function useDirectQms(error){if(!error?.cloudUnavailable)return false;cloudSourceFailed=true;return true;}
     const cancelledQuery = () => Object.assign(new Error('Query superseded'), {name:'AbortError'});
     function sameRecords(left, right) {
       if (!left || !right || left.length !== right.length) return false;
@@ -179,7 +182,7 @@
           FACTORIES = res.data.map((f) => ({ code: f.code, name: f.name || f.code }));
           try { if (!window.IQC_RUNTIME?.authentication) localStorage.setItem('qms_factories_cache', JSON.stringify(FACTORIES)); } catch (e) {}
         }
-      } catch (e) { console.error('loadFactories', e); }
+      } catch (e) { if(useDirectQms(e))return loadFactories();console.error('loadFactories', e); }
     }
     function applyFactory() {
       QMS_CONFIG.factoryCode = currentFactory.code;
@@ -1320,6 +1323,7 @@
 
     let syncState = { loading: true, error: null, mode: null };
     function setSyncState(loading, error, mode) {
+      if(!loading&&!error&&!mode&&cloudSourceFailed)mode='direct';
       syncState = { loading, error, mode };
       document.body.dataset.syncState = loading ? 'loading' : error ? 'error' : 'ready';
       const dot = $('.sync-head .live-dot'), live = $('.sync-live'), copy = $('.sync-copy');
@@ -1332,8 +1336,10 @@
       } else if (mode === 'cached') {
         dot.style.background = '#e5a43b'; live.textContent = 'CACHE'; live.style.color = '#b27b1d'; live.style.background = '#fff5de';
         copy.textContent = ui('显示上次缓存数据 · 实时接口暂不可用');
+      } else if(mode==='direct'){
+        dot.style.background='#faad14';live.textContent='QMS';live.style.color='#ad6800';live.style.background='#fffbe6';copy.textContent=ui('云端同步受限 · 已切换实时查询');
       } else if(mode==='cloud'||mode==='cloud-stale'){
-        const stale=mode==='cloud-stale';dot.style.background=stale?'#faad14':'#52c41a';live.textContent=stale?'DELAY':'LIVE';live.style.color=stale?'#ad6800':'#389e0d';live.style.background=stale?'#fffbe6':'#f6ffed';copy.textContent=ui(stale?'云端同步延迟 · 保留最近成功数据':'云端持续同步 · 任务约 10 秒 · 统计约 30 秒');
+        const stale=mode==='cloud-stale';dot.style.background=stale?'#faad14':'#52c41a';live.textContent=stale?'DELAY':'LIVE';live.style.color=stale?'#ad6800':'#389e0d';live.style.background=stale?'#fffbe6':'#f6ffed';copy.textContent=ui(stale?'云端同步延迟 · 保留最近成功数据':'云端持续同步 · 任务约 {live} 秒 · 统计约 {statistics} 秒',cloudIntervals);
       } else {
         dot.style.background = '#46d7ad'; live.textContent = 'LIVE'; live.style.color = '#238e70'; live.style.background = '#e8f7f1';
         copy.textContent = ui('已连接 QMS 数据源 · 任务每 10 秒自动刷新，统计每 30 秒同步');
@@ -1496,17 +1502,20 @@
         const endpoint=kind==='full'?'snapshot':kind;
         const response=await fetch('/api/dashboard/'+endpoint+(kind==='factories'?'':'?factory='+encodeURIComponent(factory)),{credentials:'same-origin',cache:'no-store',signal:controller.signal});
         if(response.status===401){window.location.replace('/login');throw cancelledQuery();}
-        const data=await response.json();
-        if(!response.ok)throw Object.assign(new Error('云端数据暂不可用'),{code:data.error});
+        let data;try{data=await response.json();}catch(error){if(response.status>=500)error.cloudUnavailable=true;throw error;}
+        if(!response.ok)throw Object.assign(new Error('云端数据暂不可用'),{code:data.error,cloudUnavailable:response.status>=500&&data.error!=='SNAPSHOT_WARMING'});
+        if(data.quotaLimited)throw Object.assign(new Error('云端同步额度受限'),{cloudUnavailable:true});
         if(kind!=='factories'&&data.factoryCode!==factory)throw new Error('云端工厂数据不匹配');
         return data;
-      }finally{clearTimeout(timeout);signal.removeEventListener('abort',cancel);}
+      }catch(error){if(!signal.aborted&&(error instanceof TypeError||controller.signal.aborted))error.cloudUnavailable=true;throw error;}
+      finally{clearTimeout(timeout);signal.removeEventListener('abort',cancel);}
     }
     function cloudSyncStamp(data){
+      cloudIntervals={live:Math.ceil((data.liveIntervalMs||10000)/1000),statistics:Math.ceil((data.statisticsIntervalMs||30000)/1000)};
       cloudLiveAt=Math.max(cloudLiveAt,Number(data.liveAt)||0);cloudStatisticsAt=Math.max(cloudStatisticsAt,Number(data.statisticsAt)||0);
       const time=Math.min(cloudLiveAt||Infinity,cloudStatisticsAt||Infinity),date=new Date(time);
       if(Number.isFinite(time))$('#lastRefresh').textContent=fmtDate(date)+' '+[date.getHours(),date.getMinutes(),date.getSeconds()].map(pad2).join(':');
-      const stale=!cloudStatisticsAt||Date.now()-cloudLiveAt>60000||Date.now()-cloudStatisticsAt>120000||Boolean(data.errors?.live||data.errors?.statistics);
+      const stale=!cloudStatisticsAt||Date.now()-cloudLiveAt>Math.max(60000,(data.liveIntervalMs||10000)*3)||Date.now()-cloudStatisticsAt>Math.max(120000,(data.statisticsIntervalMs||30000)*3)||Boolean(data.errors?.live||data.errors?.statistics);
       setSyncState(false,null,stale?'cloud-stale':'cloud');
     }
     function applyCompleteSnapshot(active,overdue,month,prevMonth){
@@ -1619,7 +1628,10 @@
       if (!fromCache && (!silent || !statisticsSnapshot)) setSyncState(true);
       try {
         if (mySeq !== loadSeq) return;
-        if(cloudEnabled())return await loadCloudDashboard(mySeq);
+        if(cloudEnabled()){
+          try{return await loadCloudDashboard(mySeq);}
+          catch(error){if(mySeq!==loadSeq||!useDirectQms(error))throw error;loadFactories();}
+        }
         const today = todayStr();
         const monthStart = monthPrefix(0) + '-01';
         const prevRange = monthRange(-1);
