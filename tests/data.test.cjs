@@ -519,3 +519,21 @@ test('every source-key translation call and declared HTML label has an English a
   const html=fs.readFileSync('index.html','utf8');
   for(const [,key] of html.matchAll(/data-ui(?:-title|-aria-label)?="([^"]+)"/g)) assert.ok(a.run(`Boolean(UI_TEXT[${JSON.stringify(key)}])`),key);
 });
+test('authenticated dashboards read cloud snapshots without querying QMS or saving inspection records in the browser',async()=>{
+  const a=app();a.ctx.window.IQC_RUNTIME={authentication:true,cloudSync:true};let upstream=0,cloud=0;
+  a.ctx.qmsSelectAll=()=>{upstream++;throw Error('Browser QMS should not run');};a.ctx.qmsCount=a.ctx.qmsSelectAll;
+  const time=Date.now(),today=a.run('todayStr()'),payload={factoryCode:'STTH',liveAt:time,statisticsAt:time,active:[{orderNumber:'CLOUD',inspectionStatus:'0',createDate:today}],overdue:[],month:[{orderNumber:'DONE',syncInspectionResultName:'合格',createDate:today}],prevMonth:[],errors:{}};
+  a.ctx.fetch=async url=>{cloud++;assert.match(url,/^\/api\/dashboard\//);return {ok:true,status:200,json:async()=>structuredClone(payload)};};
+  assert.equal(await a.run('loadDashboardData()'),true);assert.equal(a.run('DASH.pendingTotal'),1);assert.equal(a.run('DASH.resultStats.pass'),1);assert.equal(cloud,1);assert.equal(upstream,0);assert.equal(a.store.has('qms_dash_cache'),false);
+  await a.run('refreshLiveTaskData()');assert.equal(cloud,2);assert.equal(upstream,0);
+  payload.errors.live='QMS_HTTP_ERROR';await a.run('refreshLiveTaskData()');assert.equal(a.run('syncState.mode'),'cloud-stale');
+});
+
+test('older cloud live snapshots cannot overwrite newer task data when full statistics finish later',async()=>{
+  const a=app();a.ctx.window.IQC_RUNTIME={authentication:true,cloudSync:true};const time=Date.now(),today=a.run('todayStr()');
+  let payload={factoryCode:'STTH',liveAt:time-10000,statisticsAt:time-20000,active:[{orderNumber:'OLD',inspectionStatus:'0',createDate:today}],overdue:[],month:[],prevMonth:[],errors:{}};
+  a.ctx.fetch=async()=>({ok:true,status:200,json:async()=>structuredClone(payload)});await a.run('loadDashboardData()');
+  payload={...payload,liveAt:time,active:[{orderNumber:'NEW',inspectionStatus:'0',createDate:today}]};await a.run('refreshLiveTaskData()');
+  payload={...payload,liveAt:time-10000,statisticsAt:time+1,active:[{orderNumber:'OLD',inspectionStatus:'0',createDate:today}]};await a.run('loadDashboardData(true)');assert.equal(a.run('DASH.liveTasks[0].orderNumber'),'NEW');
+  payload.factoryCode='DGXC';assert.equal(await a.run('loadDashboardData(true)'),false);assert.equal(a.run('DASH.liveTasks[0].orderNumber'),'NEW');
+});

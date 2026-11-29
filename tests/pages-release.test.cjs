@@ -102,9 +102,10 @@ test('release verification checks both domains, initialization, public bytes and
     const isPage = ['/', '/accounts', '/reminders'].includes(path);
     return new Response('', { status: isPage ? 303 : 401, headers: { 'Cache-Control': 'no-store', Location: '/login?next=%2F' } });
   };
-  assert.equal(await verifyPagesRelease(deployment(3), { fetchImpl, read: () => Buffer.from('release fixture') }), 22);
+  assert.equal(await verifyPagesRelease(deployment(3), { fetchImpl, read: () => Buffer.from('release fixture') }), 32);
   await assert.rejects(verifyPagesRelease(deployment(3), { fetchImpl, read: () => Buffer.from('wrong release') }), /asset verification failed/);
   await assert.rejects(verifyPagesRelease(deployment(3), { read: () => 'release fixture', fetchImpl: async url => new URL(url).pathname === '/assets/dashboard.js' ? new Response('leaked source') : fetchImpl(url) }), /authentication check failed/);
+  await assert.rejects(verifyPagesRelease(deployment(3), { read: () => 'release fixture', fetchImpl: async url => new URL(url).pathname === '/api/dashboard/snapshot' ? Response.json({month:[]}) : fetchImpl(url) }), /authentication check failed/);
 });
 
 test('release deploys and verifies the exact commit before cleanup; build, upload and commit failures retain old versions', async () => {

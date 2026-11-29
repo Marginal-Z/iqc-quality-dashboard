@@ -86,6 +86,8 @@
     let loadSeq = 0;
     let factoryRequests = new AbortController();
     let statisticsSnapshot = null, liveSnapshot = null;
+    let cloudLiveAt=0,cloudStatisticsAt=0;
+    const cloudEnabled=()=>Boolean(window.IQC_RUNTIME?.cloudSync);
     const cancelledQuery = () => Object.assign(new Error('Query superseded'), {name:'AbortError'});
     function sameRecords(left, right) {
       if (!left || !right || left.length !== right.length) return false;
@@ -172,7 +174,7 @@
         if (cached) { const arr = JSON.parse(cached); if (Array.isArray(arr) && arr.length) { FACTORIES = arr; return; } }
       } catch (e) {}
       try {
-        const res = await qmsRequest(QMS_CONFIG.dataUrl + '/sys/dict/type/factory');
+        const res = cloudEnabled() ? {data:(await cloudRead('factories')).factories} : await qmsRequest(QMS_CONFIG.dataUrl + '/sys/dict/type/factory');
         if (res && res.data && Array.isArray(res.data)) {
           FACTORIES = res.data.map((f) => ({ code: f.code, name: f.name || f.code }));
           try { if (!window.IQC_RUNTIME?.authentication) localStorage.setItem('qms_factories_cache', JSON.stringify(FACTORIES)); } catch (e) {}
@@ -209,6 +211,7 @@
     function closeSettingsModal() { $('#settingsModalBackdrop').classList.remove('open'); }
     function clearDash() {
       statisticsSnapshot = null; liveSnapshot = null;
+      cloudLiveAt=0;cloudStatisticsAt=0;
       DASH.records = []; DASH.liveTasks = []; DASH.today = []; DASH.week = []; DASH.month = []; DASH.prevMonth = [];
       DASH.byDate = {}; DASH.suppliers = []; DASH.inspectors = []; DASH.alerts = [];
       DASH.flow = { today: { pending: 0, processing: 0, done: 0, overdue: 0 }, week: { pending: 0, processing: 0, done: 0, overdue: 0 }, month: { pending: 0, processing: 0, done: 0, overdue: 0 } };
@@ -856,6 +859,12 @@
       sbTrendLoading = true;
       const host = $('#sbTrendChart'); host?.setAttribute('aria-busy','true'); if(host)host.dataset.loadingLabel=ui('正在同步 QMS 数据…');
       try {
+        if(cloudEnabled()){
+          const snapshot=await cloudRead('trend');
+          if(seq!==sbTrendSeq||fc!==QMS_CONFIG.factoryCode)return false;
+          if(!Array.isArray(snapshot.rows)||snapshot.rows.length!==12)throw new Error('云端趋势数据无效');
+          sbTrend12=snapshot.rows;sbTrendFetchedAt=Date.now();sbTrendSnapshotKey=snapshotKey;renderSbTrendChart();return true;
+        }
         const months = [];
         for (let i = 11; i >= 0; i--) months.push(monthRange(-i));
         const results = [];
@@ -1323,6 +1332,8 @@
       } else if (mode === 'cached') {
         dot.style.background = '#e5a43b'; live.textContent = 'CACHE'; live.style.color = '#b27b1d'; live.style.background = '#fff5de';
         copy.textContent = ui('显示上次缓存数据 · 实时接口暂不可用');
+      } else if(mode==='cloud'||mode==='cloud-stale'){
+        const stale=mode==='cloud-stale';dot.style.background=stale?'#faad14':'#52c41a';live.textContent=stale?'DELAY':'LIVE';live.style.color=stale?'#ad6800':'#389e0d';live.style.background=stale?'#fffbe6':'#f6ffed';copy.textContent=ui(stale?'云端同步延迟 · 保留最近成功数据':'云端持续同步 · 任务约 10 秒 · 统计约 30 秒');
       } else {
         dot.style.background = '#46d7ad'; live.textContent = 'LIVE'; live.style.color = '#238e70'; live.style.background = '#e8f7f1';
         copy.textContent = ui('已连接 QMS 数据源 · 任务每 10 秒自动刷新，统计每 30 秒同步');
@@ -1478,6 +1489,58 @@
     let lastLiveTaskRefreshAt = 0;
     let nextAutoRefreshAt = 0;
     const DASHBOARD_REFRESH_MS = { tasks: 10 * 1000, statistics: 30 * 1000, retry: 10 * 1000 };
+    async function cloudRead(kind){
+      const factory=QMS_CONFIG.factoryCode,signal=factoryRequests.signal,controller=new AbortController(),cancel=()=>controller.abort();
+      if(signal.aborted)throw cancelledQuery();signal.addEventListener('abort',cancel,{once:true});const timeout=setTimeout(cancel,15000);
+      try{
+        const endpoint=kind==='full'?'snapshot':kind;
+        const response=await fetch('/api/dashboard/'+endpoint+(kind==='factories'?'':'?factory='+encodeURIComponent(factory)),{credentials:'same-origin',cache:'no-store',signal:controller.signal});
+        if(response.status===401){window.location.replace('/login');throw cancelledQuery();}
+        const data=await response.json();
+        if(!response.ok)throw Object.assign(new Error('云端数据暂不可用'),{code:data.error});
+        if(kind!=='factories'&&data.factoryCode!==factory)throw new Error('云端工厂数据不匹配');
+        return data;
+      }finally{clearTimeout(timeout);signal.removeEventListener('abort',cancel);}
+    }
+    function cloudSyncStamp(data){
+      cloudLiveAt=Math.max(cloudLiveAt,Number(data.liveAt)||0);cloudStatisticsAt=Math.max(cloudStatisticsAt,Number(data.statisticsAt)||0);
+      const time=Math.min(cloudLiveAt||Infinity,cloudStatisticsAt||Infinity),date=new Date(time);
+      if(Number.isFinite(time))$('#lastRefresh').textContent=fmtDate(date)+' '+[date.getHours(),date.getMinutes(),date.getSeconds()].map(pad2).join(':');
+      const stale=!cloudStatisticsAt||Date.now()-cloudLiveAt>60000||Date.now()-cloudStatisticsAt>120000||Boolean(data.errors?.live||data.errors?.statistics);
+      setSyncState(false,null,stale?'cloud-stale':'cloud');
+    }
+    function applyCompleteSnapshot(active,overdue,month,prevMonth){
+      const factoryCode=QMS_CONFIG.factoryCode,today=todayStr();
+      const unchanged=statisticsSnapshot?.factory===factoryCode&&statisticsSnapshot.day===today&&[active,overdue,month,prevMonth].every((rows,index)=>sameRecords(statisticsSnapshot.rows[index],rows));
+      if(unchanged)return false;
+      const map=new Map();[...month,...overdue,...active].forEach(row=>{if(row.orderNumber)map.set(row.orderNumber,row);});
+      const records=Array.from(map.values()).sort((a,b)=>(b.createDate||'').localeCompare(a.createDate||''));
+      computeDerived(records,active,overdue.length,overdue);
+      DASH.prevResultStats=computeResultStats(prevMonth);DASH.prevMonth=prevMonth;DASH.prevPassRate=DASH.prevResultStats.total?DASH.prevResultStats.passRate:null;
+      DASH.prevSupplierCount=new Set(prevMonth.map(row=>row.supplierName||row.supplierCode||'')).size;
+      sbPrevMap=new Map();computeSuppliers(prevMonth).forEach(row=>sbPrevMap.set(row.code,row.raw));
+      if(sbPeriod==='month'&&supplierMonthOffset===0)sbSuppliersData=computeSbSuppliers(DASH.month);
+      syncRecentSbTrend();renderAll();statisticsSnapshot={factory:factoryCode,day:today,rows:[active,overdue,month,prevMonth]};liveSnapshot={factory:factoryCode,day:today,active,overdue};
+      return true;
+    }
+    async function loadCloudDashboard(mySeq){
+      let snapshot;
+      try{snapshot=await cloudRead('full');}
+      catch(error){
+        if(error.code!=='SNAPSHOT_WARMING')throw error;
+        const live=await cloudRead('live');if(mySeq!==loadSeq)return false;
+        if(!Array.isArray(live.active)||!Array.isArray(live.overdue)||!Number.isFinite(live.liveAt))throw error;
+        applyLiveSnapshot(live.active,live.overdue);cloudSyncStamp(live);lastLiveTaskRefreshAt=Date.now();return false;
+      }
+      if(mySeq!==loadSeq)return false;
+      if(!['active','overdue','month','prevMonth'].every(key=>Array.isArray(snapshot[key]))||!Number.isFinite(snapshot.liveAt)||!Number.isFinite(snapshot.statisticsAt))throw new Error('云端数据不完整');
+      if(snapshot.statisticsAt>=cloudStatisticsAt){
+        const active=snapshot.liveAt<cloudLiveAt?liveSnapshot?.active||snapshot.active:snapshot.active,overdue=snapshot.liveAt<cloudLiveAt?liveSnapshot?.overdue||snapshot.overdue:snapshot.overdue;
+        applyCompleteSnapshot(active,overdue,snapshot.month,snapshot.prevMonth);
+      }
+      cloudSyncStamp(snapshot);lastLiveTaskRefreshAt=Date.now();
+      if(supplierViewVisible()&&!sbTrendLoading)fetchSbTrend();return true;
+    }
     function refreshVisibleDashboard() {
       const now = Date.now();
       if (document.visibilityState === 'hidden' || qmsLoading || liveTaskLoading || now < nextAutoRefreshAt) return;
@@ -1525,6 +1588,12 @@
       const startedAtLoadSeq = loadSeq;
       liveTaskLoading = true;
       try {
+        if(cloudEnabled()){
+          const snapshot=await cloudRead('live');if(startedAtLoadSeq!==loadSeq||factoryCode!==QMS_CONFIG.factoryCode)return false;
+          if(!Array.isArray(snapshot.active)||!Array.isArray(snapshot.overdue)||!Number.isFinite(snapshot.liveAt))throw new Error('云端任务不完整');
+          if(snapshot.liveAt>=cloudLiveAt)applyLiveSnapshot(snapshot.active,snapshot.overdue);
+          cloudSyncStamp(snapshot);lastLiveTaskRefreshAt=Date.now();return true;
+        }
         const [active, overdue] = await Promise.all([
           qmsSelectAll({ factoryCode, inspectionStatus: '0' }),
           qmsSelectAll({ factoryCode, inspectionStatus: '2' })
@@ -1536,6 +1605,7 @@
         return true;
       } catch (error) {
         console.error('Live task refresh failed', error);
+        if(cloudEnabled()&&statisticsSnapshot)setSyncState(false,null,'cloud-stale');
         return false;
       } finally {
         liveTaskLoading = false;
@@ -1549,6 +1619,7 @@
       if (!fromCache && (!silent || !statisticsSnapshot)) setSyncState(true);
       try {
         if (mySeq !== loadSeq) return;
+        if(cloudEnabled())return await loadCloudDashboard(mySeq);
         const today = todayStr();
         const monthStart = monthPrefix(0) + '-01';
         const prevRange = monthRange(-1);
@@ -1579,23 +1650,7 @@
         const unchanged = statisticsSnapshot?.factory === factoryCode && statisticsSnapshot.day === today &&
           [active,overdue,month,prevMonth].every((rows,index) => sameRecords(statisticsSnapshot.rows[index],rows));
         if (unchanged) { setSyncState(false); lastLiveTaskRefreshAt=Date.now(); $('#lastRefresh').textContent=currentTimeString(); return true; }
-        const map = new Map();
-        [...month, ...overdue, ...active].forEach((r) => { if (r.orderNumber) map.set(r.orderNumber, r); });
-        const records = Array.from(map.values()).sort((a, b) => (b.createDate || '').localeCompare(a.createDate || ''));
-        const overdueTotal = overdue.length;
-        computeDerived(records, active, overdueTotal, overdue);
-        // 上月汇总（KPI 环比用）
-        DASH.prevResultStats = computeResultStats(prevMonth);
-        DASH.prevMonth = prevMonth;
-        DASH.prevPassRate = DASH.prevResultStats.total ? DASH.prevResultStats.passRate : null;
-        DASH.prevSupplierCount = new Set(prevMonth.map((r) => r.supplierName || r.supplierCode || '')).size;
-        sbPrevMap = new Map();
-        computeSuppliers(prevMonth).forEach((s) => sbPrevMap.set(s.code, s.raw));
-        if (sbPeriod === 'month' && supplierMonthOffset === 0) sbSuppliersData = computeSbSuppliers(DASH.month);
-        syncRecentSbTrend();
-        renderAll();
-        statisticsSnapshot = {factory:factoryCode,day:today,rows:[active,overdue,month,prevMonth]};
-        liveSnapshot = {factory:factoryCode,day:today,active,overdue};
+        applyCompleteSnapshot(active,overdue,month,prevMonth);
         saveDashCache(active, prevMonth);
         setSyncState(false);
         lastLiveTaskRefreshAt = Date.now();
@@ -1604,13 +1659,14 @@
       } catch (err) {
         if (mySeq !== loadSeq) return;
         console.error(err);
-        if (fromCache) { setSyncState(false, null, 'cached'); }
+        if(cloudEnabled()&&statisticsSnapshot)setSyncState(false,null,'cloud-stale');
+        else if (fromCache) { setSyncState(false, null, 'cached'); }
         else { setSyncState(false, err); if (!silent) showToast(ui('数据加载失败')); }
         return false;
       } finally {
         if (mySeq === loadSeq) {
           qmsLoading = false;
-          nextStatisticsRefreshAt = Date.now() + DASHBOARD_REFRESH_MS.statistics;
+          nextStatisticsRefreshAt = Date.now() + (cloudEnabled()&&!statisticsSnapshot?DASHBOARD_REFRESH_MS.tasks:DASHBOARD_REFRESH_MS.statistics);
         }
       }
     }
