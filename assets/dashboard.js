@@ -241,7 +241,7 @@
       clearDash();
       renderAll();
       closeSettingsModal();
-      showToast(ui('已切换到 {name}', {name:f.name}));
+      showToast(ui('已切换到 {name}', {name:factoryDisplayName(f.code,f.name)}));
       loadDashboardData();
     }
 
