@@ -90,7 +90,7 @@ export async function verifyPagesRelease(deployment, { fetchImpl = fetch, read =
       if (response.status !== 200 || body.initialized !== true || path === '/healthz' && body.ready !== true) throw new Error(`Release initialization check failed: ${origin}${path}`);
       checks++;
     }
-    for (const path of ['/', '/accounts', '/reminders', '/assets/dashboard.js', '/api/qms', '/api/admin/reminders']) {
+    for (const path of ['/', '/accounts', '/reminders', '/assets/dashboard.js', '/api/qms', '/api/admin/reminders', '/api/dashboard/factories', '/api/dashboard/snapshot?factory=STTH', '/api/dashboard/live?factory=STTH', '/api/dashboard/trend?factory=STTH', '/api/dashboard/status?factory=STTH']) {
       const isPage = ['/', '/accounts', '/reminders'].includes(path);
       const response = await get(path, { headers: { Accept: isPage ? 'text/html' : 'application/json' } });
       if (response.status !== (isPage ? 303 : 401) || isPage && !response.headers.get('location')?.startsWith('/login?next=') ||

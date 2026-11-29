@@ -275,7 +275,7 @@ async function route(request, env) {
     return error(401, 'UNAUTHENTICATED', '请先登录');
   }
   if (path === '/api/auth/me' && request.method === 'GET') return json({ user: publicUser(session), csrfToken: session.csrf_token });
-  if (path === '/assets/runtime-config.js' && ['GET', 'HEAD'].includes(request.method)) return new Response(`window.IQC_RUNTIME=${JSON.stringify({ authentication: true, qmsProxyUrl: '', user: publicUser(session), csrfToken: session.csrf_token })};`, { headers: { 'Content-Type': 'text/javascript; charset=utf-8' } });
+  if (path === '/assets/runtime-config.js' && ['GET', 'HEAD'].includes(request.method)) return new Response(`window.IQC_RUNTIME=${JSON.stringify({ authentication: true, cloudSync: Boolean(env.SNAPSHOTS), qmsProxyUrl: '', user: publicUser(session), csrfToken: session.csrf_token })};`, { headers: { 'Content-Type': 'text/javascript; charset=utf-8' } });
   if (path.startsWith('/api/')) {
     if (request.method !== 'GET') {
       if (!sameOrigin(request) || !equal(request.headers.get('X-CSRF-Token'), session.csrf_token)) return error(403, 'CSRF_REJECTED', '请求验证失败，请刷新页面后重试');
@@ -291,6 +291,19 @@ async function route(request, env) {
     if (path === '/api/admin/reminders' || path.startsWith('/api/admin/reminders/')) return reminderApi(request, env, session, body, path);
     if (path.startsWith('/api/admin/')) return manageUsers(request, env, session, body, path);
     if (path === '/api/qms' && request.method === 'POST') return proxyQms(request, env, body);
+    if(path.startsWith('/api/dashboard/')&&request.method==='GET'){
+      if(!env.SNAPSHOTS)return error(503,'SNAPSHOT_UNAVAILABLE','云端同步服务暂不可用');
+      if(path==='/api/dashboard/factories')return json(await env.SNAPSHOTS.factories());
+      const kind={'/api/dashboard/snapshot':'full','/api/dashboard/live':'live','/api/dashboard/trend':'trend','/api/dashboard/status':'status'}[path];
+      if(!kind)return error(404,'NOT_FOUND','未找到此接口');
+      if(kind==='status'&&session.role!=='admin')return error(403,'FORBIDDEN','需要管理员权限');
+      const factory=url.searchParams.get('factory');
+      if(!factory||!/^[A-Za-z0-9_-]{1,32}$/.test(factory))return error(400,'INVALID_FACTORY','工厂代码无效');
+      const data=await env.SNAPSHOTS.snapshot(factory,kind);
+      if(data.error)return error(data.error==='FACTORY_NOT_FOUND'?404:503,data.error,'云端正在同步，请稍后重试');
+      if(data.stream)return new Response(data.stream,{headers:{'Content-Type':'application/json; charset=utf-8'}});
+      return json(data);
+    }
     if (path === '/api/quality/factories' && request.method === 'GET') return json({ factories: await listReminderFactories(env) });
     if (path === '/api/quality/capability' && request.method === 'POST') {
       try { return json(await capabilityReport(env, body)); }

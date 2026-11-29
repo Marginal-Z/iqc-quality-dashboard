@@ -28,7 +28,7 @@ test('salted native scrypt hashes verify exact passwords without storing plainte
 test('unauthenticated HTML, scripts, runtime config and QMS cannot bypass login', async t => {
   const f = await start(t, false);
   for (const path of ['/', '/index.html', '/accounts', '/cpk', '/settings', '/settings/employees', '/settings/notifications', '/settings/history', '/settings/connection']) { const res = await f.request(path); assert.equal(res.status, 303); assert.match(res.headers.get('Location'), /^\/login\?next=/); }
-  for (const path of ['/assets/dashboard.js', '/assets/runtime-config.js', '/auth/accounts.js', '/auth/cpk.js', '/api/auth/me', '/api/quality/factories']) assert.equal((await f.request(path)).status, 401, path);
+  for (const path of ['/assets/dashboard.js', '/assets/runtime-config.js', '/auth/accounts.js', '/auth/cpk.js', '/api/auth/me', '/api/quality/factories', '/api/dashboard/snapshot?factory=STTH', '/api/dashboard/live?factory=STTH', '/api/dashboard/trend?factory=STTH', '/api/dashboard/factories']) assert.equal((await f.request(path)).status, 401, path);
   assert.equal((await f.request('/api/qms', { path: '/qmsData/sys/dict/type/factory', query: {} })).status, 401);
   assert.equal(f.qmsCalls.length, 0);
   assert.equal((await f.request('/login')).status, 200);
@@ -200,4 +200,14 @@ test('auth build routes every asset through the Worker and excludes local setup 
   assert.ok(existsSync('dist-auth/_worker.js/quality.mjs'));
   assert.match(readFileSync('dist-auth/assets/runtime-config.js', 'utf8'), /authentication:true,qmsProxyUrl:''/);
   for (const page of ['login', 'setup', 'accounts']) assert.ok(existsSync(`dist-auth/auth/${page}/index.html`));
+});
+test('cloud snapshots stay behind sessions, stream privately, validate factories and reserve diagnostics for admins',async t=>{
+  const f=await start(t);let reads=0;f.env.SNAPSHOTS={factories:async()=>({factories:[{code:'STTH',name:'Thai'}]}),snapshot:async(factory,kind)=>{reads++;return factory==='STTH'?{stream:Response.json({factoryCode:factory,kind,active:[]}).body}:{error:'FACTORY_NOT_FOUND'};}};
+  assert.equal((await f.request('/api/dashboard/snapshot?factory=STTH')).status,401);assert.equal(reads,0);
+  const viewer=await createViewer(f);const result=await f.request('/api/dashboard/snapshot?factory=STTH',undefined,viewer.session);assert.equal(result.status,200);assert.equal((await result.json()).factoryCode,'STTH');assert.match(result.headers.get('cache-control'),/no-store/);assert.equal(result.headers.get('Vary'),'Cookie');
+  assert.equal((await f.request('/api/dashboard/status?factory=STTH',undefined,viewer.session)).status,403);
+  const count=reads;assert.equal((await f.request('/api/dashboard/live?factory=../STTH',undefined,f.admin)).status,400);assert.equal(reads,count);
+  assert.equal((await f.request('/api/dashboard/live?factory=UNKNOWN',undefined,f.admin)).status,404);
+  f.env.SNAPSHOTS.snapshot=async()=>({error:'SNAPSHOT_WARMING'});const warming=await f.request('/api/dashboard/snapshot?factory=STTH',undefined,f.admin);assert.equal(warming.status,503);assert.equal((await warming.json()).error,'SNAPSHOT_WARMING');
+  assert.match(await (await f.request('/assets/runtime-config.js',undefined,f.admin)).text(),/"cloudSync":true/);
 });
