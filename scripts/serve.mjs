@@ -4,6 +4,7 @@ const files = { '/assets/ui-i18n.js': ['assets/ui-i18n.js', 'text/javascript'], 
 files['/assets/incoming-wallboard.css'] = ['assets/incoming-wallboard.css', 'text/css'];
 files['/assets/tablet.css'] = ['assets/tablet.css', 'text/css'];
 files['/assets/enterprise-ui.css'] = ['assets/enterprise-ui.css', 'text/css'];
+files['/assets/interface-motion.css'] = ['assets/interface-motion.css', 'text/css'];
 files['/assets/settings.css'] = ['assets/settings.css', 'text/css'];
 files['/assets/favicon.svg'] = ['assets/favicon.svg', 'image/svg+xml'];
 files['/assets/runtime-config.js'] = ['assets/runtime-config.js', 'text/javascript'];
