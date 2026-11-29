@@ -198,6 +198,8 @@ test('auth build routes every asset through the Worker and excludes local setup 
   for (const file of ['.wrangler', 'server', 'tests', 'CNAME', 'first-admin-token.txt']) assert.equal(existsSync('dist-auth/' + file), false, file);
   assert.ok(readFileSync('dist-auth/_worker.js/index.js', 'utf8').includes("COMPILED_SETUP_HASH = 'disabled'"));
   assert.ok(existsSync('dist-auth/_worker.js/quality.mjs'));
+  assert.equal(readFileSync('dist-auth/assets/factory-brand.js','utf8'),readFileSync('assets/factory-brand.js','utf8'));
+  const index=readFileSync('dist-auth/index.html','utf8');assert.ok(index.indexOf('assets/factory-brand.js')<index.indexOf('assets/ui-i18n.js'));
   assert.match(readFileSync('dist-auth/assets/runtime-config.js', 'utf8'), /authentication:true,qmsProxyUrl:''/);
   for (const page of ['login', 'setup', 'accounts']) assert.ok(existsSync(`dist-auth/auth/${page}/index.html`));
 });

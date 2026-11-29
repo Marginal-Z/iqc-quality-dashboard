@@ -189,9 +189,7 @@ function formatUiDate(date, options) {
 }
 
 function factoryDisplayName(code, sourceName) {
-  if (code === 'STTH') return 'SHARETRONIC Thailand';
-  if (code === 'DGXC') return ui('东莞协创');
-  return ui(sourceName || code || '');
+  return IQCFactoryBrand.displayName(code, sourceName);
 }
 
 function durationDisplay(value) {

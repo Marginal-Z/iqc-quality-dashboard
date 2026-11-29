@@ -188,7 +188,7 @@
       for (const el of [$('#plantName'), $('#plantSub'), $('#wallboardFactory'), $('#wallboardFlowPlant'), ...$$('.factory-name')]) {
         if (!el) continue;
         el.textContent = el.id === 'plantSub' ? `${currentFactory.code} · ${name}` : name;
-        el.classList.toggle('factory-thailand', currentFactory.code === 'STTH');
+        el.classList.toggle('factory-brand', true);
       }
     }
     function renderFactoryList() {
@@ -197,7 +197,7 @@
       el.innerHTML = FACTORIES.map((f) => {
         const active = f.code === currentFactory.code;
         return `<div class="factory-item ${active ? 'active' : ''}" data-code="${escHtml(f.code)}" role="button" tabindex="0">
-          <span class="factory-item-name${f.code === 'STTH' ? ' factory-thailand' : ''}">${escHtml(factoryDisplayName(f.code, f.name))}</span>
+          <span class="factory-item-name factory-brand">${escHtml(factoryDisplayName(f.code, f.name))}</span>
           <span class="factory-item-code">${escHtml(f.code)}</span>
           <svg class="factory-item-check" width="16" height="16"><use href="#icon-check"/></svg>
         </div>`;
@@ -428,7 +428,7 @@
         <td class="mono">${escHtml(r.materialNumber)}</td>
         <td title="${escHtml(name)}"><span class="material-name">${escHtml(name)}</span></td>
         <td>${escHtml(ui(r.materialCategory || ''))}</td>
-        <td><span class="factory-cell${QMS_CONFIG.factoryCode === 'STTH' ? ' factory-thailand' : ''}" title="${escHtml(factory)}">${escHtml(factory)}</span></td>
+        <td><span class="factory-cell factory-brand" title="${escHtml(factory)}">${escHtml(factory)}</span></td>
         <td class="supplier-cell"><strong>${escHtml(supplier)}</strong><small>${escHtml(code)}</small></td>
         <td class="wallboard-only-col">${escHtml(code)}</td>
         <td class="qty">${fmtQty(r.qty)}</td>
@@ -1070,7 +1070,7 @@
       sbCategories = Array.from(new Set(sbSuppliersData.flatMap((s) => s.categories || []))).sort();
       if (catEl) { const cur = catEl.value; catEl.innerHTML = `<option value="">${ui('物料类别')}</option>` + sbCategories.map((c) => `<option value="${escHtml(c)}">${escHtml(ui(c))}</option>`).join(''); catEl.value = cur; }
       if (supEl) { const cur = supEl.value; const names = sbSuppliersData.map((s) => s.name).sort(); supEl.innerHTML = `<option value="">${ui('供应商')}</option>` + names.map((n) => `<option value="${escHtml(n)}">${escHtml(n)}</option>`).join(''); supEl.value = cur; }
-      if (facEl) { const cur = facEl.value; facEl.innerHTML = `<option value="">${ui('工厂')}</option>` + FACTORIES.map((f) => `<option value="${escHtml(f.code)}">${escHtml(factoryDisplayName(f.code, f.name))}</option>`).join(''); facEl.value = cur; }
+      if (facEl) { const cur = facEl.value; facEl.innerHTML = `<option value="">${ui('工厂')}</option>` + FACTORIES.map((f) => `<option class="factory-brand" value="${escHtml(f.code)}">${escHtml(factoryDisplayName(f.code, f.name))}</option>`).join(''); facEl.value = cur; facEl.classList.toggle('factory-brand',Boolean(cur)); }
     }
 
     function sbApplyFilters() {

@@ -91,10 +91,11 @@
     }
     .plant-name > span { min-width: 0; line-height: 1.35; }
     /* Stable display branding; QMS factory identifiers and values stay raw. */
-    #plantName.factory-thailand, #plantSub.factory-thailand,
-    #wallboardFactory.factory-thailand, #wallboardFlowPlant.factory-thailand,
-    .factory-name.factory-thailand, .factory-item .factory-item-name.factory-thailand,
-    .factory-cell.factory-thailand, body.wallboard-mode .factory-cell.factory-thailand { color: #cf1322; }
+    #plantName.factory-brand, #plantSub.factory-brand,
+    #wallboardFactory.factory-brand, #wallboardFlowPlant.factory-brand,
+    .factory-name.factory-brand, .factory-item .factory-item-name.factory-brand,
+    .factory-cell.factory-brand, body.wallboard-mode .factory-cell.factory-brand,
+    #sbFactoryFilter.factory-brand, #sbFactoryFilter option.factory-brand { color: #cf1322; }
     .plant-name svg { color: #d9858e; }
     .plant-sub {
       display: block;
@@ -593,7 +594,7 @@
     .factory-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 13px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card-soft); cursor: pointer; transition: border-color .15s, background .15s, box-shadow .15s; }
     .factory-item:hover { border-color: var(--blue); background: #f4f8ff; }
     .factory-item.active { border-color: var(--blue); background: #eef4ff; box-shadow: inset 0 0 0 1px var(--blue); }
-    .factory-item .factory-item-name { overflow: hidden; color: var(--ink); font-size: 13px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+    .factory-item .factory-item-name { color: var(--ink); font-size: 13px; font-weight: 650; white-space: normal; }
     .factory-item .factory-item-code { flex: 0 0 auto; color: var(--muted); font-family: var(--font-mono); font-size: 11px; }
     .factory-item .factory-item-check { flex: 0 0 auto; display: none; color: var(--blue); }
     .factory-item.active .factory-item-check { display: block; }
