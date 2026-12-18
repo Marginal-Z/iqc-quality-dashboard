@@ -4,6 +4,7 @@ import { isFinalInspection } from '../quality.mjs';
 import { readSettings, credentialKey, digest, encrypt, decrypt, ReminderError } from './store.mjs';
 import { createFeishuClient } from './feishu.mjs';
 import { encodeDeliveryMessage, decodeDeliveryMessage } from './message.mjs';
+import { maintainLedger } from './maintenance.mjs';
 const epoch = clock => Math.floor(clock()/1000);
 const safe = (value, max=100) => [...String(value ?? '').replace(/[\x00-\x1f\x7f]/g,' ').replace(/[<>&]/g,'')].slice(0,max).join('');
 const signature = row => digest(JSON.stringify([row.syncInspectionResultName,row.doneDate,row.materialNumber,row.qty]));
@@ -114,6 +115,7 @@ export async function runWarehouseCycle(env,{clock=()=>Date.now(),fetchImpl=fetc
   const db=env.REMINDER_DB,result={sent:0,failed:0,baseline:false};let owner;
   try {
     config=config||await readWarehouseSettings(env);const time=epoch(clock);
+    await maintainLedger(db,time);
     if(!config?.enabled){
       await db.prepare(`UPDATE warehouse_role_deliveries SET status=CASE WHEN uncertain=1 THEN 'uncertain' ELSE 'cancelled' END,payload='',error_code='SETTINGS_CHANGED' WHERE status IN ('pending','retry','sending') AND lease_until<=?`).bind(time).run();
       return {...result,disabled:true};
@@ -155,8 +157,7 @@ export async function runWarehouseCycle(env,{clock=()=>Date.now(),fetchImpl=fetc
       db.prepare(`UPDATE warehouse_role_deliveries SET status=CASE WHEN uncertain=1 THEN 'uncertain' ELSE 'cancelled' END,payload='',error_code='SETTINGS_CHANGED'
         WHERE status IN ('pending','retry','sending') AND lease_until<=? AND (config_revision<>? OR app_id<>? OR NOT EXISTS(SELECT 1 FROM warehouse_recipients r
           WHERE r.id=recipient_id AND r.revision=recipient_revision AND r.enabled=1))`).bind(time,config.revision,bot.app_id),
-      db.prepare(`UPDATE warehouse_role_deliveries SET status=CASE WHEN uncertain=1 THEN 'uncertain' ELSE 'failed' END,payload='',error_code='RETRY_WINDOW_ENDED' WHERE status IN ('retry','sending') AND lease_until<=? AND (attempts>=6 OR first_attempt_at<?)`).bind(time,time-3300),
-      db.prepare('DELETE FROM warehouse_role_deliveries WHERE created_at<?').bind(time-90*86400)
+      db.prepare(`UPDATE warehouse_role_deliveries SET status=CASE WHEN uncertain=1 THEN 'uncertain' ELSE 'failed' END,payload='',error_code='RETRY_WINDOW_ENDED' WHERE status IN ('retry','sending') AND lease_until<=? AND (attempts>=6 OR first_attempt_at<?)`).bind(time,time-3300)
     ]);
     const jobs=(await db.prepare(`SELECT * FROM warehouse_role_deliveries WHERE status IN ('pending','retry','sending') AND config_revision=? AND app_id=? AND lease_until<=? AND next_attempt_at<=?
       ORDER BY created_at,id LIMIT 2`).bind(config.revision,bot.app_id,time,time).all()).results;

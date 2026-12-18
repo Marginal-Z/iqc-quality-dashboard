@@ -7,10 +7,20 @@ export function deliveryId(day, appId, openId) {
   return [hash.slice(0, 8), hash.slice(8, 12), hash.slice(12, 16), hash.slice(16, 20), hash.slice(20)].join('-');
 }
 export async function collectSnapshots(env, settings, now) {
-  const budget = { used: 0, limit: 24 }, available = await listReminderFactories(env, { budget }), snapshots = [];
+  const budget = { used: 0, limit: 24 }, snapshots = [];
+  let available;
+  try { available = (await env.DASHBOARD_SOURCE.factories()).factories; } catch {}
+  if (!Array.isArray(available)) available = await listReminderFactories(env, { budget });
   for (const code of settings.factories) {
     const factory = available.find(row => row.code === code); if (!factory) throw new ReminderError('FACTORY_UNAVAILABLE', 503);
-    const records = await loadPendingInspections(env, code, { budget });
+    let records;
+    try {
+      const result = await env.DASHBOARD_SOURCE.snapshot(code, 'live');
+      if (!result.stream) throw Error('snapshot unavailable');
+      const data = await new Response(result.stream).json(), age = new Date(now).getTime() - data.liveAt;
+      if (data.factoryCode !== code || !Number.isFinite(age) || age < -5000 || age > 90000 || data.errors?.live || data.quotaLimited || !Array.isArray(data.active) || !Array.isArray(data.overdue)) throw Error('snapshot stale');
+      records = [...new Map([...data.active, ...data.overdue].filter(row => ['0','2'].includes(String(row.inspectionStatus))).map(row => [row.orderNumber, row])).values()];
+    } catch { records = await loadPendingInspections(env, code, { budget }); }
     if (records.some(row => row.factoryCode && row.factoryCode !== code)) throw new ReminderError('FACTORY_DATA_MISMATCH', 503);
     snapshots.push({ factoryCode: code, factoryName: factory.name, ...summarizePendingInspections(records, { now, timeZone: TIME_ZONE }) });
   }

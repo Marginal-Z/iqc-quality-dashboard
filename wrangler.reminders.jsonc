@@ -10,5 +10,5 @@
   "d1_databases": [
     { "binding": "REMINDER_DB", "database_name": "iqc-reminders", "database_id": "b34bbaec-8108-4883-8b37-f909de4d3bbb" }
   ],
-  "services": [{ "binding": "QMS_PROXY", "service": "iqc-proxy" }]
+  "services": [{ "binding": "QMS_PROXY", "service": "iqc-proxy" }, { "binding": "DASHBOARD_SOURCE", "service": "iqc-dashboard-sync", "entrypoint": "DashboardSource" }]
 }

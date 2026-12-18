@@ -271,3 +271,40 @@ test('the new-task migration is repeatable and preserves existing credentials an
   const row = db.prepare('SELECT enabled,app_secret,revision FROM reminder_settings').get(); assert.equal(row.enabled, 1); assert.equal(row.app_secret, 'synthetic-encrypted-sentinel'); assert.equal(row.revision, 7);
   assert.equal(db.prepare('SELECT count(*) n FROM reminder_runtime').get().n, 1);
 });
+
+test('explicit copies notify both accounts once and preserve the primary inspector assignment', async t => {
+  const f = await fixture(t); f.body.recipients.push({factory_code:'STTH',inspector_name:'甲',open_id:'ou_manager_copy',is_copy:1});
+  await f.enable(); f.records.STTH=[row('COPY-A')];
+  assert.equal((await f.run()).sent,2); assert.equal(f.sent.size,2);
+  assert.equal((await f.run()).sent,0);
+  const settings=await (await f.request('/settings')).json();
+  assert.equal(settings.settings.recipients.filter(r=>!r.is_copy)[0].open_id,'ou_inspector_a');
+  assert.equal(settings.settings.recipients.find(r=>r.is_copy).open_id,'ou_manager_copy');
+  f.advance(60); f.records.STTH.push(row('COPY-B')); assert.equal((await f.run()).sent,2);
+  assert.equal(f.db.sqlite.prepare("SELECT COUNT(*) n FROM reminder_task_receipts").get().n,4);
+  await f.save({...f.body,recipients:f.body.recipients.filter(r=>!r.is_copy)});
+  f.records.STTH.push(row('COPY-C')); assert.equal((await f.run()).sent,1);
+  assert.equal(f.db.sqlite.prepare('SELECT open_id FROM reminder_recipients').get().open_id,'ou_inspector_a');
+});
+
+test('fresh matching cloud snapshots are shared with reminders; stale or failed snapshots use QMS', async t => {
+  const f=await fixture(t); await f.enable(); let sourceQueries=0;
+  f.onQuery=()=>{sourceQueries++;}; f.records.STTH=[row('DIRECT')];
+  f.env.DASHBOARD_SOURCE={factories:async()=>({factories:[{code:'STTH',name:'测试泰国工厂'}]}),snapshot:async()=>({stream:Response.json({factoryCode:'STTH',liveAt:f.clock(),active:[row('CLOUD')],overdue:[],errors:{}}).body})};
+  assert.equal((await f.run()).sent,1);assert.equal(sourceQueries,0);
+  f.env.DASHBOARD_SOURCE.snapshot=async()=>({stream:Response.json({factoryCode:'STTH',liveAt:f.clock()-91000,active:[],overdue:[],errors:{}}).body});
+  assert.equal((await f.run()).sent,1);assert.equal(sourceQueries,2);
+  f.env.DASHBOARD_SOURCE.snapshot=async()=>({stream:Response.json({factoryCode:'DGXC',liveAt:f.clock(),active:[row('FOREIGN')],overdue:[]}).body});
+  assert.equal((await f.run()).sent,0);assert.equal(sourceQueries,4);
+});
+
+test('ledger retention is hourly and queue checks use bounded status lookups', async t => {
+  const f=await fixture(t),{maintainLedger}=await import('../server/reminders/maintenance.mjs');
+  const sql=[],prepare=f.db.prepare; f.db.prepare=value=>{sql.push(value);return prepare(value);};
+  await maintainLedger(f.db,Math.floor(f.clock()/1000)); const first=sql.length; assert.ok(first>1);
+  await maintainLedger(f.db,Math.floor(f.clock()/1000)+60);assert.equal(sql.length-first,1);
+  const plan=f.db.sqlite.prepare("EXPLAIN QUERY PLAN SELECT COUNT(*) FROM reminder_deliveries WHERE status IN ('pending','retry','sending')").all();
+  assert.ok(plan.some(r=>r.detail.includes('SEARCH')&&r.detail.includes('reminder_queue')));
+  const history=f.db.sqlite.prepare('EXPLAIN QUERY PLAN SELECT id FROM warehouse_role_deliveries WHERE created_at<?').all(1);
+  assert.ok(history.some(r=>r.detail.includes('SEARCH')&&r.detail.includes('warehouse_role_retention')));
+});

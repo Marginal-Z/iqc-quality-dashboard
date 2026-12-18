@@ -151,3 +151,7 @@ git diff --check
 后续增加检验员时，先核对当前应用下的 Open ID 与飞书应用可用范围，再保存看板映射。修改页面设置不会自动扩大飞书应用范围；应由企业管理员按飞书流程更新并发布。敏感配置及当前人员名单以受保护管理页为准，不在更新日志中记录个人标识。
 
 官方参考：[飞书私信接口](https://open.feishu.cn/document/server-docs/im-v1/message/create)、[应用访问令牌](https://open.feishu.cn/document/server-docs/authentication-management/access-token/tenant_access_token_internal)、[Workers 限制](https://developers.cloudflare.com/workers/platform/limits/)、[D1 限制](https://developers.cloudflare.com/d1/platform/limits/)。
+
+## 查询额度控制
+
+发送队列按状态索引查找，历史记录按创建时间索引清理。90 天保留规则不变，清理改为每小时一次，由数据库原子标记避免重复执行；失败会释放标记供下轮重试。手动急料操作不执行历史清理，保留免费方案的单次 D1 请求预算。每分钟仍检查新增任务，不通过减少通知检查来节省额度。

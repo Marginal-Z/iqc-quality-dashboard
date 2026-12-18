@@ -25,7 +25,7 @@ export function initEmployeeSettings({ view, request, factoryName, changed }) {
       if (!result.has(key)) {
         const policy = settings.policies?.find(p => p.factory_code === row.factory_code && p.open_id === row.open_id);
         result.set(key, { openId: row.open_id, factoryCode: row.factory_code, name: policy?.display_name || row.inspector_name, names: [], enabled: policy ? Boolean(policy.enabled) : true,
-          features: policy ? [policy.notify_new_tasks && 'new_tasks', policy.notify_urgent && 'urgent'].filter(Boolean) : ['new_tasks', 'urgent'] });
+          copy: Boolean(row.is_copy), features: policy ? [policy.notify_new_tasks && 'new_tasks', policy.notify_urgent && 'urgent'].filter(Boolean) : ['new_tasks', 'urgent'] });
       }
       result.get(key).names.push(row.inspector_name);
     }
@@ -40,7 +40,7 @@ export function initEmployeeSettings({ view, request, factoryName, changed }) {
     for (const group of groups().filter(row => !query || normal([row.name, ...row.names].join(' ')).includes(query))) {
       const row = root.insertRow(); row.insertCell().append(summary(group.name));
       const factory = row.insertCell(); factory.textContent = factoryName(group.factoryCode); factory.classList.toggle('factory-brand', true);
-      row.insertCell().textContent = isWarehouse ? text(group.enabled ? 'enabled' : 'disabled') : group.names.join('、');
+      row.insertCell().textContent = isWarehouse ? text(group.enabled ? 'enabled' : 'disabled') : (group.copy ? text('copyBadge') + ' · ' : '') + group.names.join('、');
       const functions = row.insertCell(); functions.className = 'employee-functions';
       if (!isWarehouse && !group.enabled) { const badge = document.createElement('span'); badge.className = 'badge'; badge.textContent = text('disabled'); functions.append(badge); }
       for (const feature of group.features) { const badge = document.createElement('span'); badge.className = 'badge'; badge.textContent = text(features[feature]); functions.append(badge); }
@@ -135,6 +135,7 @@ export function initEmployeeSettings({ view, request, factoryName, changed }) {
     $('employeeFactory').replaceChildren(...(isWarehouse ? ['STTH'] : settings.factories).map(code => new Option(factoryName(code), code)));
     $('employeeFactory').classList.toggle('factory-brand', true);
     if (group) { $('employeeFactory').value = group.factoryCode; $('employeeAliases').value = group.names.join('\n'); $('employeeSearch').value = group.name; }
+    $('employeeCopy').checked = Boolean(group?.copy);
     $('employeeAliasesDetails').open = Boolean(group); $('employeeEnabled').checked = group ? group.enabled : true;
     $('employeeSelection').textContent = ''; $('employeeForm').querySelector('[type="submit"]').disabled = !selected;
     renderFunctions(); $('employeeDialog').showModal(); renderPicker(); if (!group) search();
@@ -167,7 +168,7 @@ export function initEmployeeSettings({ view, request, factoryName, changed }) {
         warehouse = (await request('/employees/warehouse', { ...common, ...(editing ? { id: editing.id, revision: editing.revision } : {}), events: chosen })).settings;
       } else {
         const aliases = $('employeeAliases').value.split(/\r?\n/).map(value => value.trim()).filter(Boolean);
-        settings = (await request('/employees', { ...common, revision: settings.revision, features: chosen, inspectorNames: aliases.length ? aliases : [selected.name] })).settings;
+        settings = (await request('/employees', { ...common, revision: settings.revision, features: chosen, copy: $('employeeCopy').checked, inspectorNames: aliases.length ? aliases : [selected.name] })).settings;
       }
       changed(settings, warehouse); renderRows(); $('employeeDialog').close(); message($('pageStatus'), text('saved'), true);
     });

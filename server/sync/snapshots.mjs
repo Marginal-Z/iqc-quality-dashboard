@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { queryQms, localDate } from '../pending-inspections.mjs';
 
+export const PREVIOUS_MONTH_MS = 21600000;
 const DOCUMENTS = '/qmsSupplierQuality/iqc/documents/selectPage';
 export const SYNC_MS = Object.freeze({ live: 10000, statistics: 30000, history: 3600000 });
 export const cadenceFor = factory => factory==='STTH'?SYNC_MS:{live:60000,statistics:300000,history:21600000};
@@ -160,17 +161,20 @@ export async function syncFactory(env,storage,{clock=Date.now}={}){
     let work=state.statisticsWork;const key=range.start+':'+range.end;
     if(work&&work.key!==key){for(const item of Object.values(work.jobs||{}))if(item.keys?.length)await storage.delete(item.keys);work=null;}
     work=work||{key,startedAt:started,jobs:{}};
+    if(work.previousDue===undefined)work.previousDue=state.statisticsPeriod!==period||!state.heads.prevMonth||started>=(state.nextPreviousAt||0);
     const completed={};
     try{
       for(const [kind,filter] of [['month',{createDateStart:range.start,createDateEnd:range.end}],['prevMonth',{createDateStart:previous.start,createDateEnd:previous.end}]]){
+        if(kind==='prevMonth'&&!work.previousDue)continue;
         const previousJob=work.jobs[kind];
         if(previousJob?.complete)continue;
         const result=await statisticPages(env,storage,factory,filter,previousJob,options);
         if(result.work)work.jobs[kind]=result.work;
         else{completed[kind]=result.rows;work.jobs[kind]={complete:true,keys:result.keys,total:result.rows.length};}
       }
-      if(Object.values(work.jobs).length===2&&Object.values(work.jobs).every(job=>job.complete)){
+      if(Object.values(work.jobs).length===(work.previousDue?2:1)&&Object.values(work.jobs).every(job=>job.complete)){
         const statisticsData={};for(const [kind,job] of Object.entries(work.jobs))statisticsData[kind]=completed[kind]||await readRows(storage,{keys:job.keys,total:job.total});Object.assign(data,statisticsData);
+        if(work.previousDue)update.nextPreviousAt=clock()+PREVIOUS_MONTH_MS;
         update.statisticsAt=clock();update.statisticsPeriod=period;update.errors.statistics='';update.statisticsWork=null;update.statisticsRetryAt=0;update.nextStatisticsAt=Math.max(clock(),work.startedAt+cadence.statistics);
         update.cleanup=Object.values(work.jobs).flatMap(job=>job.keys);
       }else{
