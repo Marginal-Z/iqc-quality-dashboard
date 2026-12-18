@@ -76,9 +76,29 @@ export async function runDirectoryCycle(env, { fetchImpl = fetch, clock = () => 
         const data = await client.contacts('scopes',{user_id_type:'open_id',department_id_type:'open_department_id',page_size:'100',...(state.scope_cursor?{page_token:state.scope_cursor}:{})});requests++;
         const next = checkPage(data,state.scope_cursor), users=data.user_ids||[],departments=data.department_ids||[];
         if (!Array.isArray(users)||!Array.isArray(departments)||users.some(id=>!validId(id))||departments.some(id=>!validDepartment(id)))throw invalid();
-        if (data.group_ids?.length)throw new ReminderError('DIRECTORY_GROUP_SCOPE',422);
+        if (data.group_ids !== undefined && !Array.isArray(data.group_ids)) throw invalid();
+        if (data.group_ids?.length) {
+          await db.prepare(`UPDATE feishu_directory_state SET stage='root',last_checked_at=?,last_error='' WHERE id=1 AND ${guard}`).bind(time,...values).run();
+          state.stage='root';continue;
+        }
         await db.batch([memberInsert(users),departmentInsert(departments,true),db.prepare(`UPDATE feishu_directory_state SET scope_cursor=?,stage=?,last_checked_at=?,last_error='' WHERE id=1 AND ${guard}`).bind(next,next?'scope':'departments',time,...values)]);
         state.scope_cursor=next; if(!next)state.stage='departments';
+      } else if (state.stage === 'root') {
+        // Full-company scopes also contain every user group. A successful
+        // root query proves full-company access; never infer that grant from
+        // group IDs alone or silently truncate a group-only scope.
+        let root;
+        try { root=await client.contacts('departments/0/children',{department_id_type:'open_department_id',fetch_child:'true',page_size:'50'});requests++; }
+        catch { throw new ReminderError('DIRECTORY_GROUP_SCOPE',422); }
+        const rootNext=checkPage(root,'');
+        if(!Array.isArray(root.items)||root.items.some(row=>!validDepartment(row.open_department_id)))throw invalid();
+        await db.batch([
+          db.prepare(`DELETE FROM feishu_directory_departments WHERE generation=? AND ${guard}`).bind(state.generation,...values),
+          departmentInsert(['0'],true),departmentInsert(root.items.map(row=>row.open_department_id),false),
+          db.prepare(`UPDATE feishu_directory_departments SET children_cursor=?,children_done=? WHERE generation=? AND department_id='0' AND ${guard}`).bind(rootNext,Number(!rootNext),state.generation,...values),
+          db.prepare(`UPDATE feishu_directory_state SET scope_cursor='',stage='departments',last_checked_at=?,last_error='' WHERE id=1 AND ${guard}`).bind(time,...values)
+        ]);
+        state.scope_cursor='';state.stage='departments';
       } else if (state.stage === 'departments') {
         const job = await db.prepare('SELECT * FROM feishu_directory_departments WHERE generation=? AND is_root=1 AND children_done=0 ORDER BY department_id LIMIT 1').bind(state.generation).first();
         if (!job) { state.stage='users';await db.prepare(`UPDATE feishu_directory_state SET stage='users' WHERE id=1 AND ${guard}`).bind(...values).run();continue; }
@@ -90,7 +110,14 @@ export async function runDirectoryCycle(env, { fetchImpl = fetch, clock = () => 
         if (!job) { state.stage='names';await db.prepare(`UPDATE feishu_directory_state SET stage='names' WHERE id=1 AND ${guard}`).bind(...values).run();continue; }
         const data=await client.contacts('users/find_by_department',{user_id_type:'open_id',department_id_type:'open_department_id',department_id:job.department_id,page_size:'50',...(job.users_cursor?{page_token:job.users_cursor}:{})});requests++;
         const next=checkPage(data,job.users_cursor);if(!Array.isArray(data.items)||data.items.some(row=>!validId(row.open_id)))throw invalid();
-        await db.batch([memberInsert(data.items.map(row=>row.open_id)),db.prepare(`UPDATE feishu_directory_departments SET users_cursor=?,users_done=? WHERE generation=? AND department_id=? AND ${guard}`).bind(next,Number(!next),state.generation,job.department_id,...values)]);
+        const named=data.items.filter(row=>typeof row.name==='string'&&row.name.trim()&&row.name.length<=160).map(row=>{
+          const name=row.name.trim(),english=typeof row.en_name==='string'?row.en_name.slice(0,160):'';
+          return {id:row.open_id,name,english,search:directoryName(name+' '+english)};
+        });
+        await db.batch([memberInsert(data.items.map(row=>row.open_id)),
+          db.prepare(`UPDATE feishu_directory_members SET name=json_extract(value,'$.name'),english_name=json_extract(value,'$.english'),search_name=json_extract(value,'$.search'),resolved=1
+            FROM json_each(?) WHERE generation=? AND open_id=json_extract(value,'$.id') AND ${guard}`).bind(JSON.stringify(named),state.generation,...values),
+          db.prepare(`UPDATE feishu_directory_departments SET users_cursor=?,users_done=? WHERE generation=? AND department_id=? AND ${guard}`).bind(next,Number(!next),state.generation,job.department_id,...values)]);
       } else if (state.stage === 'names') {
         const batch=(await db.prepare('SELECT open_id FROM feishu_directory_members WHERE generation=? AND resolved=0 ORDER BY open_id LIMIT 10').bind(state.generation).all()).results.map(row=>row.open_id);
         if(!batch.length){

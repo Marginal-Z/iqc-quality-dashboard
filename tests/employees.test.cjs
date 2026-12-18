@@ -160,3 +160,31 @@ test('copy/quota upgrade can run twice without changing bindings, policies or ma
   assert.deepEqual(after.recipients,before.recipients);assert.deepEqual(after.policies,before.policies);assert.equal(after.app_secret,before.app_secret);assert.equal(after.revision,before.revision);
   assert.equal(f.db.sqlite.prepare('SELECT last_at FROM reminder_maintenance').get().last_at,123);
 });
+
+test('all-company scope with redundant groups is indexed through a server-authorised root query',async t=>{
+  const f=await fixture(t);let basicBatches=0;
+  f.state.reply=(url,body)=>{
+    let data;
+    if(url.pathname.endsWith('/scopes'))data={has_more:false,group_ids:['company_group'],department_ids:['od_incomplete_hint']};
+    else if(url.pathname.endsWith('/children')){assert.ok(url.pathname.endsWith('/0/children'));data={has_more:false,items:[{open_department_id:'od_smt'}]};}
+    else if(url.pathname.endsWith('/find_by_department'))data={has_more:false,items:url.searchParams.get('department_id')==='0'?[]:[{open_id:'ou_warehouse_xiong',name:'熊亮',email:'private@example.invalid',mobile:'private'}]};
+    else {basicBatches++;data={users:[]};}
+    return Response.json({code:0,data});
+  };
+  const result=await f.sync();assert.equal(result.error,undefined);
+  const found=await f.employees.employeeDirectory(f.env,{query:'熊亮'});assert.equal(found.complete,true);assert.equal(found.people[0].openId,'ou_warehouse_xiong');assert.equal(basicBatches,0);
+  assert.ok(!JSON.stringify(found).includes('private'));assert.ok(f.state.calls.length<=9);
+});
+
+test('a group-only grant cannot become a complete company directory without root permission',async t=>{
+  const f=await fixture(t);await f.sync();f.state.now+=86401000;
+  f.state.reply=url=>Response.json(url.pathname.endsWith('/scopes')?{code:0,data:{has_more:false,group_ids:['subset_group']}}:{code:40004});
+  const result=await f.sync();assert.equal(result.error,'DIRECTORY_GROUP_SCOPE');
+  const found=await f.employees.employeeDirectory(f.env);assert.equal(found.people.length,2);assert.equal(found.lastError,'DIRECTORY_GROUP_SCOPE');
+});
+
+test('root validation is resumable and never exceeds a one-request directory cycle',async t=>{
+  const f=await fixture(t);f.state.reply=url=>Response.json({code:0,data:url.pathname.endsWith('/scopes')?{has_more:false,group_ids:['company_group']}:url.pathname.endsWith('/children')?{has_more:false,items:[]}:{has_more:false,items:[]}});
+  for(let i=0;i<6;i++){const result=await f.directory.runDirectoryCycle(f.env,{...f.options,limit:1,pause:async()=>{}});assert.ok((result.requests||0)<=1);assert.equal(result.error,undefined);}
+  const state=await f.directory.directoryStatus(f.env);assert.equal(state.stage,'idle');
+});
