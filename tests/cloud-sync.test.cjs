@@ -89,3 +89,12 @@ test('alarm budgets spread measured wall time, stop at a daily cap and reset at 
   const allocation=['STTH','DGXC','TXXC','AHXC','PHXC','BSXC','YTXC'].reduce((sum,factory)=>sum+usageBudget(factory,null,start).limitMs,0);
   assert.equal(allocation/1000*.128,6144);
 });
+
+test('completed previous month is reused while current statistics and tasks stay fresh',async()=>{
+  const f=await fixture();await f.cycle();f.state.calls=[];f.state.time+=30000;f.state.month.push({orderNumber:'NEW',syncInspectionResultName:'合格'});await f.cycle();
+  const full=await f.core.readSnapshot(f.storage,'full',f.state.time);
+  assert.equal(full.month.length,3);assert.equal(full.prevMonth.length,1);
+  assert.equal(f.state.calls.filter(call=>call.query.pageSize==='5000'&&call.query['searchParams[createDateStart]']==='2026-10-01').length,0);
+  f.state.calls=[];f.state.time+=f.core.PREVIOUS_MONTH_MS;await f.cycle();
+  assert.ok(f.state.calls.some(call=>call.query.pageSize==='5000'&&call.query['searchParams[createDateStart]']==='2026-10-01'));
+});

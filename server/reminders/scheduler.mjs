@@ -4,6 +4,7 @@ import { collectSnapshots, recipientGroups } from './delivery.mjs';
 import { readSettings, credentialKey, digest, encrypt, decrypt, ReminderError } from './store.mjs';
 import { createFeishuClient } from './feishu.mjs';
 import { reminderMessage, encodeDeliveryMessage, decodeDeliveryMessage } from './message.mjs';
+import { maintainLedger } from './maintenance.mjs';
 const seconds = clock => Math.floor(clock() / 1000);
 export const taskKey = (appId, openId, group, item) => digest(JSON.stringify([appId, openId, group.factoryCode, item.orderNumber]));
 export function filterGroups(groups, predicate) {
@@ -39,11 +40,8 @@ export async function runReminderCycle(env, { clock = () => Date.now(), fetchImp
     owner = randomUUID();
     const lease = await db.prepare('UPDATE reminder_runtime SET lease_owner=?,lease_until=? WHERE id=1 AND lease_until<=? RETURNING id').bind(owner, time + 180, time).first();
     if (!lease) { owner = ''; return { ...result, busy: true }; }
+    if (!manualOnly) await maintainLedger(db, time);
     await db.batch([
-      db.prepare('DELETE FROM reminder_deliveries WHERE created_at<?').bind(time - 90 * 86400),
-      db.prepare('DELETE FROM reminder_jobs WHERE id NOT IN (SELECT id FROM reminder_deliveries)'),
-      db.prepare('DELETE FROM reminder_task_receipts WHERE last_seen_at<?').bind(time - 90 * 86400),
-      db.prepare('DELETE FROM reminder_urgent_requests WHERE expires_at<?').bind(time - 86400),
       db.prepare("UPDATE reminder_deliveries SET status=CASE WHEN uncertain=1 THEN 'uncertain' ELSE 'failed' END,payload='',error_code='RETRY_WINDOW_ENDED' WHERE status IN ('sending','retry') AND lease_until<=? AND (attempts>=6 OR first_attempt_at<?)").bind(time, time - 3300),
       db.prepare("UPDATE reminder_deliveries SET status=CASE WHEN uncertain=1 THEN 'uncertain' ELSE 'cancelled' END,payload='',error_code='SETTINGS_CHANGED' WHERE config_revision<>? AND status IN ('pending','retry','sending') AND lease_until<=?").bind(settings.revision, time),
       db.prepare("DELETE FROM reminder_task_receipts WHERE job_id IN(SELECT id FROM reminder_deliveries WHERE status='cancelled' OR (status='failed' AND uncertain=0 AND config_revision<?))").bind(settings.revision)

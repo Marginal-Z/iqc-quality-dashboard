@@ -10,6 +10,15 @@ CREATE TABLE IF NOT EXISTS reminder_recipients (
   factory_code TEXT NOT NULL, inspector_name TEXT NOT NULL, open_id TEXT NOT NULL,
   PRIMARY KEY(factory_code, inspector_name)
 );
+-- Explicit copies never replace an inspector's primary assignment.
+CREATE TABLE IF NOT EXISTS reminder_recipient_copies (
+  factory_code TEXT NOT NULL, inspector_name TEXT NOT NULL, open_id TEXT NOT NULL,
+  PRIMARY KEY(factory_code, inspector_name, open_id)
+);
+CREATE TABLE IF NOT EXISTS reminder_maintenance (
+  id INTEGER PRIMARY KEY CHECK(id=1), last_at INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO reminder_maintenance(id) VALUES(1);
 CREATE TABLE IF NOT EXISTS reminder_deliveries (
   id TEXT PRIMARY KEY, thai_day TEXT NOT NULL, app_id TEXT NOT NULL, open_id TEXT NOT NULL,
   inspector_names TEXT NOT NULL, total INTEGER NOT NULL, urgent INTEGER NOT NULL, overdue INTEGER NOT NULL,
@@ -22,6 +31,7 @@ CREATE TABLE IF NOT EXISTS reminder_deliveries (
 );
 CREATE INDEX IF NOT EXISTS reminder_day ON reminder_deliveries(thai_day, status);
 CREATE INDEX IF NOT EXISTS reminder_retention ON reminder_deliveries(created_at);
+CREATE INDEX IF NOT EXISTS reminder_queue ON reminder_deliveries(status,next_attempt_at,lease_until);
 
 -- Additive and repeatable: never replace credentials or existing deliveries.
 CREATE TABLE IF NOT EXISTS reminder_runtime (
@@ -95,6 +105,7 @@ CREATE TABLE IF NOT EXISTS warehouse_role_deliveries (
   next_attempt_at INTEGER NOT NULL DEFAULT 0, lease_until INTEGER NOT NULL DEFAULT 0, message_id TEXT NOT NULL DEFAULT '', error_code TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS warehouse_role_status ON warehouse_role_deliveries(status,next_attempt_at);
+CREATE INDEX IF NOT EXISTS warehouse_role_retention ON warehouse_role_deliveries(created_at);
 INSERT OR IGNORE INTO warehouse_role_deliveries
 SELECT id,'legacy-warehouse',1,config_revision,app_id,open_id,(SELECT recipient_name FROM warehouse_settings WHERE id=1),total,scope,payload,status,attempts,uncertain,
 created_at,sent_at,first_attempt_at,next_attempt_at,lease_until,message_id,error_code

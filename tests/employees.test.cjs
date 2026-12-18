@@ -136,3 +136,15 @@ test('settings and warehouse configuration load without waiting for QMS or deliv
   assert.equal(config.status,200);assert.equal(warehouse.status,200);assert.equal(qms,0);
   const json=await config.json();assert.equal(json.settings.verified,true);assert.equal(json.settings.appSecret,undefined);assert.equal((await warehouse.json()).deliveries,undefined);
 });
+
+test('copies can be edited and removed without stealing the original alias or losing their policy', async t => {
+  const f=await fixture(t); await f.edit({operation:'save',openId:'ou_employee_a',inspectorNames:['QC']});
+  let result=await f.edit({operation:'save',openId:'ou_employee_b',inspectorNames:['QC'],copy:true,features:['new_tasks']});
+  assert.equal(result.recipients.length,2);assert.equal(result.recipients.find(r=>r.is_copy).open_id,'ou_employee_b');
+  result=await f.edit({operation:'save',openId:'ou_employee_b',inspectorNames:['QC'],enabled:false});
+  assert.equal(result.recipients.find(r=>r.open_id==='ou_employee_b').is_copy,1);
+  assert.equal(result.policies.find(r=>r.open_id==='ou_employee_b').enabled,0);
+  assert.equal(result.policies.find(r=>r.open_id==='ou_employee_a').enabled,1);
+  result=await f.edit({operation:'remove',openId:'ou_employee_b'});
+  assert.equal(result.recipients.length,1);assert.equal(result.recipients[0].open_id,'ou_employee_a');
+});
