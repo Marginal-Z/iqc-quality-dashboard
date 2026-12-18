@@ -148,3 +148,15 @@ test('copies can be edited and removed without stealing the original alias or lo
   result=await f.edit({operation:'remove',openId:'ou_employee_b'});
   assert.equal(result.recipients.length,1);assert.equal(result.recipients[0].open_id,'ou_employee_a');
 });
+
+test('copy/quota upgrade can run twice without changing bindings, policies or maintenance progress',async t=>{
+  const f=await fixture(t),{readFileSync}=require('node:fs');
+  await f.edit({operation:'save',openId:'ou_employee_a',inspectorNames:['QC']});
+  await f.edit({operation:'save',openId:'ou_employee_b',inspectorNames:['QC'],copy:true});
+  await f.db.prepare('UPDATE reminder_maintenance SET last_at=123 WHERE id=1').run();
+  const before=await f.store.readSettings(f.env),migration=readFileSync('server/reminders/migrations/0006-copies-query-quota.sql','utf8');
+  f.db.sqlite.exec(migration);f.db.sqlite.exec(migration);
+  const after=await f.store.readSettings(f.env);
+  assert.deepEqual(after.recipients,before.recipients);assert.deepEqual(after.policies,before.policies);assert.equal(after.app_secret,before.app_secret);assert.equal(after.revision,before.revision);
+  assert.equal(f.db.sqlite.prepare('SELECT last_at FROM reminder_maintenance').get().last_at,123);
+});

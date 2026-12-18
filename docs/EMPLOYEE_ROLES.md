@@ -46,3 +46,11 @@ node scripts/release-pages.mjs
 ## 检验通知副本
 
 QC 员工编辑中可勾选“接收这些检验员的提醒副本”，并填写要接收的 QMS 姓名。副本绑定使用独立表，不抢占原检验员账号，按各自账号和任务去重；待检、急料开关仍可分别编辑。副本账号须属于既有飞书授权范围；不会扩大应用权限或通知未添加员工。移除副本不会停止原检验员提醒。
+
+已有环境部署本次副本与额度优化前，在 **PowerShell 7** 的仓库目录执行增量迁移（使用项目已固定的 Wrangler）：
+
+```powershell
+node node_modules/wrangler/bin/wrangler.js d1 execute iqc-reminders --remote --config wrangler.reminders.jsonc --file server/reminders/migrations/0006-copies-query-quota.sql
+```
+
+`0006` 仅创建副本表、清理时标和查询索引，可以重复执行。不要用完整初始化 schema 代替本次增量升级；保留既有账号、凭据和所有发送状态。
